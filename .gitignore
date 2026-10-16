@@ -3,3 +3,7 @@
 __pycache__/
 *.pyc
 .idea/
+
+# 本地 SQLite 数据库：里面是真实聊天记录，不进版本库
+*.db
+.pytest_cache/

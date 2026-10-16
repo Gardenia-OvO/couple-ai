@@ -1,16 +1,16 @@
-# 这是一个示例 Python 脚本。
+"""本地启动入口。
 
-# 按 ⌃R 执行或将其替换为您的代码。
-# 按 双击 ⇧ 在所有地方搜索文件、类、工具窗口、操作和设置。
+    .venv/bin/python main.py
 
+等价于 ``.venv/bin/uvicorn app.main:app --reload``，
+启动后打开 http://127.0.0.1:8000/docs 可以直接在 Swagger 页面上试用接口。
 
-def print_hi(name):
-    # 在下面的代码行中使用断点来调试脚本。
-    print(f'Hi, {name}')  # 按 ⌘F8 切换断点。
+（这个文件原来是 PyCharm 生成的一行示例代码，第二天做服务化时换成了真正的启动入口。）
+"""
 
+from __future__ import annotations
 
-# 按装订区域中的绿色按钮以运行脚本。
-if __name__ == '__main__':
-    print_hi('PyCharm')
+import uvicorn
 
-# 访问 https://www.jetbrains.com/help/pycharm/ 获取 PyCharm 帮助
+if __name__ == "__main__":
+    uvicorn.run("app.main:app", host="127.0.0.1", port=8000, reload=True)

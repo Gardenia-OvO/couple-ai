@@ -1,0 +1,20 @@
+# Couple AI 运行依赖
+#
+# 安装：.venv/bin/python -m pip install -r requirements.txt
+#
+# 版本号按 2026-10-16 本机实际安装并验证过的版本写下界，
+# 不用 == 锁死，避免以后装不上小版本更新。
+
+# --- 模型调用 ---
+langchain>=1.4.6
+langchain-core>=1.6.10
+langchain-openai>=1.7.2
+python-dotenv>=1.2.4
+
+# --- Web 服务 ---
+fastapi>=0.143.3
+uvicorn[standard]>=0.54.0
+sqlmodel>=0.0.48
+
+# --- 测试 ---
+pytest>=9.1.1
