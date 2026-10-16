@@ -1,0 +1,725 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Couple AI 项目企划书 · 思维导图</title>
+<style>
+  :root{
+    --ui-bg:#EEF1F6; --ui-panel:#FFFFFF; --ui-text:#0F172A; --ui-muted:#64748B;
+    --ui-border:#DDE4EE; --ui-accent:#3B6FF5; --ui-hover:#F1F5FC;
+    --stage-bg:#FAFBFD; --shadow:0 1px 2px rgba(15,23,42,.06),0 8px 24px -12px rgba(15,23,42,.18);
+  }
+  html[data-theme="dark"]{
+    --ui-bg:#080D17; --ui-panel:#111B2C; --ui-text:#E6EDF9; --ui-muted:#8497B5;
+    --ui-border:#22304A; --ui-accent:#6B93FF; --ui-hover:#18233A;
+    --stage-bg:#0E1626; --shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px -12px rgba(0,0,0,.7);
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{
+    font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Source Han Sans SC",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    background:var(--ui-bg);color:var(--ui-text);display:flex;flex-direction:column;overflow:hidden;
+    transition:background .22s ease,color .22s ease;
+  }
+  header{
+    flex:0 0 auto;display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+    padding:12px 18px;background:var(--ui-panel);border-bottom:1px solid var(--ui-border);
+    box-shadow:var(--shadow);z-index:5;
+  }
+  .brand{display:flex;flex-direction:column;gap:2px;margin-right:auto;min-width:0}
+  .brand h1{margin:0;font-size:15.5px;font-weight:700;letter-spacing:.2px;white-space:nowrap}
+  .brand p{margin:0;font-size:11.5px;color:var(--ui-muted)}
+  .tools{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+  button{
+    font:inherit;font-size:12.5px;color:var(--ui-text);background:var(--ui-panel);
+    border:1px solid var(--ui-border);border-radius:8px;padding:6px 11px;cursor:pointer;
+    transition:background .15s ease,border-color .15s ease,transform .08s ease;white-space:nowrap;
+  }
+  button:hover{background:var(--ui-hover);border-color:var(--ui-accent)}
+  button:active{transform:translateY(1px)}
+  button.primary{background:var(--ui-accent);border-color:var(--ui-accent);color:#fff}
+  button.primary:hover{filter:brightness(1.08)}
+  .zoom{display:flex;align-items:center;border:1px solid var(--ui-border);border-radius:8px;overflow:hidden;background:var(--ui-panel)}
+  .zoom button{border:0;border-radius:0;padding:6px 10px;font-size:14px;line-height:1}
+  .zoom span{font-size:11.5px;color:var(--ui-muted);min-width:44px;text-align:center;font-variant-numeric:tabular-nums}
+  input[type=search]{
+    font:inherit;font-size:12.5px;color:var(--ui-text);background:var(--ui-panel);
+    border:1px solid var(--ui-border);border-radius:8px;padding:6px 11px;width:150px;outline:none;
+    transition:border-color .15s ease,width .18s ease;
+  }
+  input[type=search]:focus{border-color:var(--ui-accent);width:190px}
+  .stage{position:relative;flex:1 1 auto;min-height:0;background:var(--stage-bg);overflow:hidden}
+  svg#map{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none}
+  svg#map.dragging{cursor:grabbing}
+  .node{cursor:default}
+  .node.clickable{cursor:pointer}
+  .node rect,.node circle{transition:stroke-width .12s ease,opacity .12s ease}
+  .node.clickable:hover rect{stroke-width:2.2}
+  .node.dim{opacity:.2}
+  .node.hit rect{stroke-width:2.6}
+  .hint{
+    position:absolute;left:18px;bottom:14px;font-size:11.5px;color:var(--ui-muted);
+    background:var(--ui-panel);border:1px solid var(--ui-border);border-radius:8px;
+    padding:6px 11px;box-shadow:var(--shadow);pointer-events:none;opacity:.92;
+  }
+  @media (max-width:720px){
+    .brand p{display:none}
+    input[type=search]{width:110px}
+    input[type=search]:focus{width:130px}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <h1>Couple AI 项目企划书 · 思维导图</h1>
+    <p id="meta">基于大语言模型与 RAG 的情侣场景个性化智能助手 · V1.0</p>
+  </div>
+  <div class="tools">
+    <input type="search" id="search" placeholder="搜索节点…" autocomplete="off">
+    <div class="zoom">
+      <button id="zout" title="缩小">−</button>
+      <span id="zval">100%</span>
+      <button id="zin" title="放大">+</button>
+    </div>
+    <button id="fit" title="缩放至适应窗口">适应窗口</button>
+    <button id="expand">展开全部</button>
+    <button id="collapse">收起章节</button>
+    <button id="theme">深色</button>
+    <button id="png" class="primary">导出 PNG</button>
+  </div>
+</header>
+
+<div class="stage" id="stage">
+  <svg id="map" xmlns="http://www.w3.org/2000/svg"></svg>
+  <div class="hint">点击带圆点的章节可折叠／展开 · 拖拽平移 · 滚轮缩放</div>
+</div>
+
+<script>
+(function(){
+"use strict";
+
+/* ---------------------------------------------------------------
+   1. 内容数据 —— 取自《Couple_AI_项目企划书.docx》V1.0
+   --------------------------------------------------------------- */
+
+const DATA = {
+  name: "Couple AI 项目企划书",
+  children: [
+    { name: "一、项目背景与立项目的", children: [
+      { name: "1.1 项目背景" },
+      { name: "1.2 立项目的" }
+    ]},
+    { name: "二、项目定位与核心理念", children: [
+      { name: "2.1 项目定位" },
+      { name: "2.2 产品设计原则" }
+    ]},
+    { name: "三、目标用户与使用场景", children: [
+      { name: "3.1 目标用户" },
+      { name: "3.2 典型使用场景" }
+    ]},
+    { name: "四、功能规划", children: [
+      { name: "4.1 第一阶段：基础 AI 对话" },
+      { name: "4.2 第二阶段：后端与用户体系" },
+      { name: "4.3 第三阶段：共同记忆与 RAG" },
+      { name: "4.4 第四阶段：Agent 工具调用" },
+      { name: "4.5 第五阶段：前端应用" },
+      { name: "4.6 第六阶段：测试与优化" }
+    ]},
+    { name: "五、技术选型与系统架构", children: [
+      { name: "5.1 技术栈" },
+      { name: "5.2 系统架构" },
+      { name: "5.3 数据模型规划" }
+    ]},
+    { name: "六、核心技术方案", children: [
+      { name: "6.1 大语言模型调用" },
+      { name: "6.2 多轮对话" },
+      { name: "6.3 检索增强生成（RAG）" },
+      { name: "6.4 Agent 工具调用" }
+    ]},
+    { name: "七、隐私、安全与数据治理", children: [
+      { name: "数据隔离" },
+      { name: "记忆管理" },
+      { name: "密钥管理" },
+      { name: "模型服务边界" }
+    ]},
+    { name: "八、开发计划与阶段验收", children: [
+      { name: "环境配置与 API 调用" },
+      { name: "Prompt 与多轮对话" },
+      { name: "FastAPI 与数据库" },
+      { name: "用户与情侣空间" },
+      { name: "RAG 与长期记忆" },
+      { name: "Agent 工具调用" },
+      { name: "Vue 前端" },
+      { name: "测试与文档" }
+    ]},
+    { name: "九、测试与效果评估", children: [
+      { name: "9.1 功能测试" },
+      { name: "9.2 RAG 效果评估" },
+      { name: "9.3 隐私与权限测试" },
+      { name: "9.4 对照实验" }
+    ]},
+    { name: "十、项目风险与应对措施", children: [
+      { name: "模型 API 不稳定" },
+      { name: "记忆检索效果不佳" },
+      { name: "数据隐私风险" },
+      { name: "项目范围过大" },
+      { name: "项目成本不可控" }
+    ]},
+    { name: "十一、项目成果规划", children: [
+      { name: "可运行的 AI 助手" },
+      { name: "FastAPI 后端接口" },
+      { name: "MySQL 业务数据方案" },
+      { name: "Chroma 记忆检索模块" },
+      { name: "Vue 3 前端" },
+      { name: "测试与评估记录" },
+      { name: "部署与设计文档" }
+    ]},
+    { name: "十二、项目总结", children: [
+      { name: "以真实记忆为依据" },
+      { name: "以用户控制为前提" },
+      { name: "以长期个性化为特色" }
+    ]}
+  ]
+};
+
+/* ---------------------------------------------------------------
+   2. 配色
+   --------------------------------------------------------------- */
+
+const ACCENTS = [
+  "#3B6FF5","#E05A7A","#12A594","#EE8B34","#7B5CE6","#3E9E52",
+  "#D14A3C","#0E93C6","#B85BA8","#8C7A2E","#5A6BD8","#2F9E8F"
+];
+
+const THEME = {
+  light: {
+    stage:"#FAFBFD",
+    rootFill:"#22315A", rootText:"#FFFFFF", rootStroke:"#182444",
+    l2Fill:"#FFFFFF", l2Stroke:"#E4EAF3", l2Text:"#41506A",
+    link2:"#C9D3E2",
+    togFill:"#EDF1F9", togText:"#5C6C88", togStroke:"#DDE4EE",
+    chFill:0.13, chStroke:0.40, chText:["#000000",0.36], link1:0.55
+  },
+  dark: {
+    stage:"#0E1626",
+    rootFill:"#5B84FF", rootText:"#06101F", rootStroke:"#7BA0FF",
+    l2Fill:"#141E30", l2Stroke:"#23304A", l2Text:"#A9B8D0",
+    link2:"#2B3A54",
+    togFill:"#1C2740", togText:"#8497B5", togStroke:"#24314B",
+    chFill:0.24, chStroke:0.60, chText:["#FFFFFF",0.42], link1:0.60
+  }
+};
+
+/* ---------------------------------------------------------------
+   3. 尺寸与工具
+   --------------------------------------------------------------- */
+
+const FONT = '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Source Han Sans SC",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif';
+const L0 = { h:52, padX:24, size:17,   weight:700, minW:210, r:26, tog:0  };
+const L1 = { h:37, padX:15, size:15,   weight:600, minW:132, r:11, tog:19 };
+const L2 = { h:28, padX:12, size:13.5, weight:400, minW:82,  r:9,  tog:0  };
+const VGAP = 7, HGAP = 62;
+
+function hexToRgb(h){
+  h = h.replace("#","");
+  if (h.length === 3) h = h.split("").map(c => c + c).join("");
+  return [parseInt(h.slice(0,2),16), parseInt(h.slice(2,4),16), parseInt(h.slice(4,6),16)];
+}
+function mix(a, b, t){
+  const A = hexToRgb(a), B = hexToRgb(b);
+  return "#" + [0,1,2].map(i =>
+    Math.round(A[i] + (B[i] - A[i]) * t).toString(16).padStart(2,"0")).join("");
+}
+function esc(s){
+  return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;")
+                  .replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+}
+
+const measureCtx = document.createElement("canvas").getContext("2d");
+function textWidth(str, size, weight){
+  measureCtx.font = weight + " " + size + "px " + FONT;
+  return measureCtx.measureText(str).width;
+}
+
+/* ---------------------------------------------------------------
+   4. 左右分栏 —— 按叶子数贪心配平，文档顺序不变
+   --------------------------------------------------------------- */
+
+/* 企划书里「七、八、十、十一、十二」这 5 章没有二级标题，正文直接是并列要点。
+   为保持"只看二级标题"的精简视图，这 5 章默认收起（圆点显示子项数量），
+   点击即可展开——所以默认视图 = 纯二级标题，共 36 个节点。 */
+const FLAT_CHAPTERS = new Set([6, 7, 9, 10, 11]);
+
+const chapters = DATA.children;
+chapters.forEach(function(ch, i){
+  ch.i = i;
+  ch.accent = ACCENTS[i % ACCENTS.length];
+  ch.kids = ch.children.map(function(k){ return { name:k.name, parent:ch }; });
+  ch.collapsed = FLAT_CHAPTERS.has(i);
+});
+
+(function assignSides(){
+  let lw = 0, rw = 0;
+  chapters.forEach(function(ch){
+    const w = ch.kids.length || 1;
+    if (lw <= rw) { ch.side = 0; lw += w; }   // side 0 = 右侧
+    else          { ch.side = 1; rw += w; }   // side 1 = 左侧
+  });
+})();
+
+/* ---------------------------------------------------------------
+   5. 测量 / 布局
+   --------------------------------------------------------------- */
+
+let maxW1 = 0, maxW2 = 0;
+
+function measure(){
+  DATA.w = Math.max(L0.minW, textWidth(DATA.name, L0.size, L0.weight) + L0.padX * 2);
+  DATA.h = L0.h;
+  maxW1 = 0; maxW2 = 0;
+  chapters.forEach(function(ch){
+    ch.w = Math.max(L1.minW, textWidth(ch.name, L1.size, L1.weight) + L1.padX * 2 + L1.tog);
+    ch.h = L1.h;
+    maxW1 = Math.max(maxW1, ch.w);
+    ch.kids.forEach(function(k){
+      k.w = Math.max(L2.minW, textWidth(k.name, L2.size, L2.weight) + L2.padX * 2);
+      k.h = L2.h;
+      maxW2 = Math.max(maxW2, k.w);
+    });
+  });
+}
+
+function sideHeight(chs){
+  let c = 0;
+  chs.forEach(function(ch){
+    if (ch.collapsed) c += ch.h + VGAP;
+    else ch.kids.forEach(function(k){ c += k.h + VGAP; });
+  });
+  return c - VGAP;
+}
+
+function placeSide(chs, dir, xInner){
+  const total = sideHeight(chs);
+  let cur = -total / 2;
+  chs.forEach(function(ch){
+    ch.x = dir === 1 ? xInner : xInner - ch.w;
+    if (ch.collapsed){
+      ch.y = cur;
+      cur += ch.h + VGAP;
+      return;
+    }
+    let first = null, last = null;
+    ch.kids.forEach(function(k){
+      k.x = dir === 1 ? xInner + maxW1 + HGAP : xInner - maxW1 - HGAP - k.w;
+      k.y = cur;
+      cur += k.h + VGAP;
+      const cy = k.y + k.h / 2;
+      if (first === null) first = cy;
+      last = cy;
+    });
+    ch.y = (first + last) / 2 - ch.h / 2;
+  });
+}
+
+/* ---------------------------------------------------------------
+   6. 渲染
+   --------------------------------------------------------------- */
+
+const svg   = document.getElementById("map");
+const stage = document.getElementById("stage");
+const NS    = "http://www.w3.org/2000/svg";
+
+let view = { k:1, tx:0, ty:0 };
+let natBox = { x:0, y:0, w:1, h:1 };
+let gView = null, bgRect = null;
+let theme = "light";
+
+function curve(x1, y1, x2, y2){
+  const dx = (x2 - x1) * 0.5;
+  return "M" + x1 + "," + y1 + " C" + (x1 + dx) + "," + y1 +
+         " " + (x2 - dx) + "," + y2 + " " + x2 + "," + y2;
+}
+
+function render(){
+  const T = THEME[theme];
+  measure();
+
+  const xInnerR =  DATA.w / 2 + HGAP;   // 右侧一级列左边缘
+  const xInnerL = -(DATA.w / 2 + HGAP); // 左侧一级列右边缘
+
+  const right = chapters.filter(function(c){ return c.side === 0; });
+  const left  = chapters.filter(function(c){ return c.side === 1; });
+  placeSide(right,  1, xInnerR);
+  placeSide(left,  -1, xInnerL);
+
+  DATA.x = -DATA.w / 2;
+  DATA.y = -DATA.h / 2;
+
+  let minX = DATA.x, maxX = DATA.x + DATA.w;
+  let minY = DATA.y, maxY = DATA.y + DATA.h;
+  function grow(n){
+    minX = Math.min(minX, n.x); maxX = Math.max(maxX, n.x + n.w);
+    minY = Math.min(minY, n.y); maxY = Math.max(maxY, n.y + n.h);
+  }
+
+  const links = [], nodes = [];
+
+  chapters.forEach(function(ch){
+    grow(ch);
+    const chCy = ch.y + ch.h / 2;
+    const link1Color = mix(T.stage, ch.accent, T.link1);
+
+    if (ch.side === 0){
+      links.push('<path d="' + curve(DATA.x + DATA.w, DATA.y + DATA.h / 2, ch.x, chCy) +
+                 '" fill="none" stroke="' + link1Color + '" stroke-width="2"/>');
+    } else {
+      links.push('<path d="' + curve(DATA.x, DATA.y + DATA.h / 2, ch.x + ch.w, chCy) +
+                 '" fill="none" stroke="' + link1Color + '" stroke-width="2"/>');
+    }
+
+    const chFill   = mix(T.stage, ch.accent, T.chFill);
+    const chStroke = mix(T.stage, ch.accent, T.chStroke);
+    const chText   = mix(ch.accent, T.chText[0], T.chText[1]);
+
+    const hasKids = ch.kids.length > 0;
+    const togCx = ch.side === 0 ? ch.x + ch.w - 13 : ch.x + 13;
+    const togCy = chCy;
+
+    nodes.push(
+      '<g class="node' + (hasKids ? ' clickable" data-ch="' + ch.i : '') + '">' +
+        '<rect x="' + ch.x + '" y="' + ch.y + '" width="' + ch.w + '" height="' + ch.h +
+          '" rx="' + L1.r + '" fill="' + chFill + '" stroke="' + chStroke + '" stroke-width="1.2"/>' +
+        '<text x="' + (ch.side === 0 ? ch.x + L1.padX : ch.x + ch.w - L1.padX) +
+          '" y="' + chCy + '" dy="0.34em" fill="' + chText +
+          '" font-family=\'' + FONT + '\' font-size="' + L1.size + '" font-weight="' + L1.weight +
+          '" text-anchor="' + (ch.side === 0 ? "start" : "end") + '">' + esc(ch.name) + '</text>' +
+        (hasKids
+          ? '<circle cx="' + togCx + '" cy="' + togCy + '" r="8" fill="' + T.togFill +
+              '" stroke="' + T.togStroke + '" stroke-width="1"/>' +
+            '<text x="' + togCx + '" y="' + togCy + '" dy="0.35em" fill="' + T.togText +
+              '" font-family=\'' + FONT + '\' font-size="9.5" font-weight="600" text-anchor="middle">' +
+              (ch.collapsed ? String(ch.kids.length) : "−") + '</text>'
+          : "") +
+      '</g>'
+    );
+
+    if (ch.collapsed) return;
+
+    ch.kids.forEach(function(k){
+      grow(k);
+      const kCy = k.y + k.h / 2;
+      if (ch.side === 0){
+        links.push('<path d="' + curve(ch.x + ch.w, chCy, k.x, kCy) +
+                   '" fill="none" stroke="' + T.link2 + '" stroke-width="1.5"/>');
+      } else {
+        links.push('<path d="' + curve(ch.x, chCy, k.x + k.w, kCy) +
+                   '" fill="none" stroke="' + T.link2 + '" stroke-width="1.5"/>');
+      }
+      nodes.push(
+        '<g class="node">' +
+          '<rect x="' + k.x + '" y="' + k.y + '" width="' + k.w + '" height="' + k.h +
+            '" rx="' + L2.r + '" fill="' + T.l2Fill + '" stroke="' + T.l2Stroke + '" stroke-width="1"/>' +
+          '<text x="' + (ch.side === 0 ? k.x + L2.padX : k.x + k.w - L2.padX) +
+            '" y="' + kCy + '" dy="0.34em" fill="' + T.l2Text +
+            '" font-family=\'' + FONT + '\' font-size="' + L2.size + '" font-weight="' + L2.weight +
+            '" text-anchor="' + (ch.side === 0 ? "start" : "end") + '">' + esc(k.name) + '</text>' +
+        '</g>'
+      );
+    });
+  });
+
+  // 根节点
+  nodes.push(
+    '<g class="node">' +
+      '<rect x="' + DATA.x + '" y="' + DATA.y + '" width="' + DATA.w + '" height="' + DATA.h +
+        '" rx="' + L0.r + '" fill="' + T.rootFill + '" stroke="' + T.rootStroke + '" stroke-width="1.4"/>' +
+      '<text x="0" y="0" dy="0.34em" fill="' + T.rootText +
+        '" font-family=\'' + FONT + '\' font-size="' + L0.size + '" font-weight="' + L0.weight +
+        '" text-anchor="middle">' + esc(DATA.name) + '</text>' +
+    '</g>'
+  );
+
+  svg.innerHTML =
+    '<rect id="bg" x="0" y="0" width="100%" height="100%" fill="' + T.stage + '"/>' +
+    '<g id="view">' +
+      '<g id="links" fill="none">' + links.join("") + '</g>' +
+      '<g id="nodes">' + nodes.join("") + '</g>' +
+    '</g>';
+
+  gView  = document.getElementById("view");
+  bgRect = document.getElementById("bg");
+
+  // 用真实渲染包围盒定位（而非手算极值）：左右严格对称居中，导出也不留多余空白
+  const PAD = 36;
+  let bb = null;
+  try { bb = gView.getBBox(); } catch(_){}
+  if (bb && bb.width > 0 && bb.height > 0){
+    natBox = { x:bb.x - PAD, y:bb.y - PAD, w:bb.width + PAD * 2, h:bb.height + PAD * 2 };
+  } else {
+    natBox = { x:minX - PAD, y:minY - PAD,
+               w:(maxX - minX) + PAD * 2, h:(maxY - minY) + PAD * 2 };
+  }
+
+  applyView();
+  applySearch();
+  document.getElementById("zval").textContent = Math.round(view.k * 100) + "%";
+}
+
+/* ---------------------------------------------------------------
+   7. 视图变换
+   --------------------------------------------------------------- */
+
+function applyView(){
+  if (gView) gView.setAttribute("transform",
+    "translate(" + view.tx + "," + view.ty + ") scale(" + view.k + ")");
+  const z = document.getElementById("zval");
+  if (z) z.textContent = Math.round(view.k * 100) + "%";
+}
+
+function stageSize(){
+  const r = stage.getBoundingClientRect();
+  return { w:r.width, h:r.height };
+}
+
+function fit(){
+  const s = stageSize();
+  svg.setAttribute("viewBox", "0 0 " + s.w + " " + s.h);
+  const k = Math.min(s.w / natBox.w, s.h / natBox.h) * 0.96;
+  view.k = Math.max(0.08, Math.min(k, 1.6));
+  view.tx = s.w / 2 - (natBox.x + natBox.w / 2) * view.k;
+  view.ty = s.h / 2 - (natBox.y + natBox.h / 2) * view.k;
+  applyView();
+}
+
+function zoomAt(factor, cx, cy){
+  const k2 = Math.max(0.1, Math.min(view.k * factor, 4));
+  const f = k2 / view.k;
+  view.tx = cx - f * (cx - view.tx);
+  view.ty = cy - f * (cy - view.ty);
+  view.k = k2;
+  applyView();
+}
+
+/* ---------------------------------------------------------------
+   8. 交互
+   --------------------------------------------------------------- */
+
+let dragging = false, moved = 0, lastX = 0, lastY = 0, downTarget = null, userAdjusted = false;
+
+svg.addEventListener("pointerdown", function(e){
+  if (e.button !== 0) return;
+  dragging = true; moved = 0; lastX = e.clientX; lastY = e.clientY;
+  downTarget = e.target.closest ? e.target.closest(".node.clickable") : null;
+  svg.classList.add("dragging");
+  svg.setPointerCapture(e.pointerId);
+});
+
+svg.addEventListener("pointermove", function(e){
+  if (!dragging) return;
+  const dx = e.clientX - lastX, dy = e.clientY - lastY;
+  lastX = e.clientX; lastY = e.clientY;
+  moved += Math.abs(dx) + Math.abs(dy);
+  if (moved > 4){ view.tx += dx; view.ty += dy; userAdjusted = true; applyView(); }
+});
+
+function endDrag(e){
+  if (!dragging) return;
+  dragging = false;
+  svg.classList.remove("dragging");
+  try { svg.releasePointerCapture(e.pointerId); } catch(_){}
+  if (moved <= 4 && downTarget){
+    const i = parseInt(downTarget.getAttribute("data-ch"), 10);
+    const ch = chapters[i];
+    if (ch){ ch.collapsed = !ch.collapsed; render(); }
+  }
+  downTarget = null;
+}
+svg.addEventListener("pointerup", endDrag);
+svg.addEventListener("pointercancel", endDrag);
+
+svg.addEventListener("wheel", function(e){
+  e.preventDefault();
+  const r = svg.getBoundingClientRect();
+  zoomAt(Math.exp(-e.deltaY * 0.0016), e.clientX - r.left, e.clientY - r.top);
+  userAdjusted = true;
+}, { passive:false });
+
+/* ---------------------------------------------------------------
+   9. 搜索高亮
+   --------------------------------------------------------------- */
+
+let query = "";
+const searchInput = document.getElementById("search");
+
+function applySearch(){
+  const nodeEls = svg.querySelectorAll("#nodes .node");
+  if (!query){
+    nodeEls.forEach(function(n){ n.classList.remove("hit","dim"); });
+    return;
+  }
+  const q = query.toLowerCase();
+  nodeEls.forEach(function(n){ n.classList.remove("hit","dim"); });
+  chapters.forEach(function(ch){
+    const chHit = ch.name.toLowerCase().indexOf(q) >= 0;
+    const kidHits = ch.kids.filter(function(k){ return k.name.toLowerCase().indexOf(q) >= 0; });
+    const chEl = svg.querySelector('.node[data-ch="' + ch.i + '"]');
+    if (chHit || kidHits.length){
+      if (chEl) chEl.classList.add("hit");
+    } else if (chEl){
+      chEl.classList.add("dim");
+    }
+  });
+  // 二级节点：按渲染顺序与 kids 顺序一一对应
+  let idx = 0;
+  const order = [];
+  chapters.forEach(function(ch){
+    if (ch.collapsed) return;
+    ch.kids.forEach(function(k){ order.push(k); });
+  });
+  const kidsEls = [];
+  svg.querySelectorAll("#nodes .node").forEach(function(n){
+    if (!n.hasAttribute("data-ch")) kidsEls.push(n);
+  });
+  kidsEls.forEach(function(el, i){
+    const k = order[i];
+    if (!k) return;                       // 末尾的根节点，跳过
+    if (k.name.toLowerCase().indexOf(q) >= 0) el.classList.add("hit");
+    else el.classList.add("dim");
+  });
+}
+
+searchInput.addEventListener("input", function(){
+  query = searchInput.value.trim();
+  applySearch();
+});
+
+/* ---------------------------------------------------------------
+   10. 工具栏
+   --------------------------------------------------------------- */
+
+document.getElementById("zin").onclick  = function(){ const s = stageSize(); zoomAt(1.22, s.w/2, s.h/2); userAdjusted = true; };
+document.getElementById("zout").onclick = function(){ const s = stageSize(); zoomAt(1/1.22, s.w/2, s.h/2); userAdjusted = true; };
+document.getElementById("fit").onclick  = function(){ fit(); userAdjusted = false; };
+
+document.getElementById("expand").onclick = function(){
+  chapters.forEach(function(ch){ ch.collapsed = false; });
+  render();
+  if (!userAdjusted) fit();
+};
+
+document.getElementById("collapse").onclick = function(){
+  const anyOpen = chapters.some(function(ch){ return !ch.collapsed; });
+  chapters.forEach(function(ch){ ch.collapsed = anyOpen; });
+  render();
+  if (!userAdjusted) fit();
+};
+
+document.getElementById("theme").onclick = function(){
+  theme = theme === "light" ? "dark" : "light";
+  document.documentElement.setAttribute("data-theme", theme);
+  this.textContent = theme === "light" ? "深色" : "浅色";
+  render();
+  if (!userAdjusted) fit();
+};
+
+/* ---------------------------------------------------------------
+   11. 导出 PNG（导出完整导图，与当前缩放无关）
+   --------------------------------------------------------------- */
+
+document.getElementById("png").onclick = function(){
+  const btn = this, old = btn.textContent;
+  btn.textContent = "导出中…"; btn.disabled = true;
+
+  try {
+    const T = THEME[theme];
+    const scale = 2;
+    const w = Math.ceil(natBox.w), h = Math.ceil(natBox.h);
+
+    const out = document.createElementNS(NS, "svg");
+    out.setAttribute("xmlns", NS);
+    out.setAttribute("width", w);
+    out.setAttribute("height", h);
+    out.setAttribute("viewBox", natBox.x + " " + natBox.y + " " + w + " " + h);
+
+    const bg = document.createElementNS(NS, "rect");
+    bg.setAttribute("x", natBox.x); bg.setAttribute("y", natBox.y);
+    bg.setAttribute("width", w);    bg.setAttribute("height", h);
+    bg.setAttribute("fill", T.stage);
+    out.appendChild(bg);
+
+    ["links","nodes"].forEach(function(id){
+      const src = document.getElementById(id);
+      const g = document.createElementNS(NS, "g");
+      g.setAttribute("fill", src.getAttribute("fill") || "");
+      src.childNodes.forEach(function(c){ g.appendChild(c.cloneNode(true)); });
+      g.querySelectorAll(".hit,.dim").forEach(function(n){
+        n.classList.remove("hit","dim");
+      });
+      out.appendChild(g);
+    });
+
+    const svgStr = new XMLSerializer().serializeToString(out);
+    const url = URL.createObjectURL(new Blob([svgStr], { type:"image/svg+xml;charset=utf-8" }));
+    const img = new Image();
+    img.onload = function(){
+      const cv = document.createElement("canvas");
+      cv.width = w * scale; cv.height = h * scale;
+      const cx = cv.getContext("2d");
+      cx.fillStyle = T.stage;
+      cx.fillRect(0, 0, cv.width, cv.height);
+      cx.drawImage(img, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(url);
+      cv.toBlob(function(blob){
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "Couple_AI_思维导图_" + (theme === "dark" ? "dark" : "light") + ".png";
+        a.click();
+        setTimeout(function(){ URL.revokeObjectURL(a.href); }, 4000);
+        btn.textContent = old; btn.disabled = false;
+      }, "image/png");
+    };
+    img.onerror = function(){
+      URL.revokeObjectURL(url);
+      btn.textContent = "导出失败"; btn.disabled = false;
+      setTimeout(function(){ btn.textContent = old; }, 1600);
+    };
+    img.src = url;
+  } catch (err){
+    console.error(err);
+    btn.textContent = "导出失败"; btn.disabled = false;
+    setTimeout(function(){ btn.textContent = old; }, 1600);
+  }
+};
+
+/* ---------------------------------------------------------------
+   12. 启动
+   --------------------------------------------------------------- */
+
+window.addEventListener("resize", function(){
+  const s = stageSize();
+  svg.setAttribute("viewBox", "0 0 " + s.w + " " + s.h);
+  if (!userAdjusted) fit(); else applyView();
+});
+
+if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches){
+  theme = "dark";
+  document.documentElement.setAttribute("data-theme", "dark");
+  document.getElementById("theme").textContent = "浅色";
+}
+
+const totalKids = chapters.reduce(function(s, ch){ return s + ch.kids.length; }, 0);
+const shown = chapters.reduce(function(s, ch){ return s + (ch.collapsed ? 0 : ch.kids.length); }, 0);
+document.getElementById("meta").textContent =
+  "基于大语言模型与 RAG 的情侣场景个性化智能助手 · V1.0 · " +
+  chapters.length + " 个章节 · 共 " + (chapters.length + totalKids + 1) + " 个节点" +
+  "（默认展示 " + (chapters.length + shown + 1) + " 个，点圆点可展开）";
+
+render();
+fit();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,1002 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Couple AI 项目企划书 · 详细思维导图</title>
+<style>
+  :root{
+    --ui-bg:#EEF1F6; --ui-panel:#FFFFFF; --ui-text:#0F172A; --ui-muted:#64748B;
+    --ui-border:#DDE4EE; --ui-accent:#3B6FF5; --ui-hover:#F1F5FC;
+    --stage-bg:#FAFBFD; --shadow:0 1px 2px rgba(15,23,42,.06),0 8px 24px -12px rgba(15,23,42,.18);
+  }
+  html[data-theme="dark"]{
+    --ui-bg:#080D17; --ui-panel:#111B2C; --ui-text:#E6EDF9; --ui-muted:#8497B5;
+    --ui-border:#22304A; --ui-accent:#6B93FF; --ui-hover:#18233A;
+    --stage-bg:#0E1626; --shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px -12px rgba(0,0,0,.7);
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{
+    font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Source Han Sans SC",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    background:var(--ui-bg);color:var(--ui-text);display:flex;flex-direction:column;overflow:hidden;
+    transition:background .22s ease,color .22s ease;
+  }
+  header{
+    flex:0 0 auto;display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+    padding:12px 18px;background:var(--ui-panel);border-bottom:1px solid var(--ui-border);
+    box-shadow:var(--shadow);z-index:5;
+  }
+  .brand{display:flex;flex-direction:column;gap:2px;margin-right:auto;min-width:0}
+  .brand h1{margin:0;font-size:15.5px;font-weight:700;letter-spacing:.2px;white-space:nowrap}
+  .brand p{margin:0;font-size:11.5px;color:var(--ui-muted)}
+  .tools{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+  button{
+    font:inherit;font-size:12.5px;color:var(--ui-text);background:var(--ui-panel);
+    border:1px solid var(--ui-border);border-radius:8px;padding:6px 11px;cursor:pointer;
+    transition:background .15s ease,border-color .15s ease,transform .08s ease;white-space:nowrap;
+  }
+  button:hover{background:var(--ui-hover);border-color:var(--ui-accent)}
+  button:active{transform:translateY(1px)}
+  button.primary{background:var(--ui-accent);border-color:var(--ui-accent);color:#fff}
+  button.primary:hover{filter:brightness(1.08)}
+  .zoom{display:flex;align-items:center;border:1px solid var(--ui-border);border-radius:8px;overflow:hidden;background:var(--ui-panel)}
+  .zoom button{border:0;border-radius:0;padding:6px 10px;font-size:14px;line-height:1}
+  .zoom span{font-size:11.5px;color:var(--ui-muted);min-width:44px;text-align:center;font-variant-numeric:tabular-nums}
+  input[type=search]{
+    font:inherit;font-size:12.5px;color:var(--ui-text);background:var(--ui-panel);
+    border:1px solid var(--ui-border);border-radius:8px;padding:6px 11px;width:150px;outline:none;
+    transition:border-color .15s ease,width .18s ease;
+  }
+  input[type=search]:focus{border-color:var(--ui-accent);width:190px}
+  .stage{position:relative;flex:1 1 auto;min-height:0;background:var(--stage-bg);overflow:hidden}
+  svg#map{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none}
+  svg#map.dragging{cursor:grabbing}
+  .node{cursor:default}
+  .node.clickable{cursor:pointer}
+  .node rect,.node circle{transition:stroke-width .12s ease}
+  .node.clickable:hover rect{stroke-width:2.2}
+  .node.dim{opacity:.13}
+  .node.hit rect{stroke-width:2.6}
+  .node.hit text{font-weight:700}
+  .hint{
+    position:absolute;left:18px;bottom:14px;font-size:11.5px;color:var(--ui-muted);
+    background:var(--ui-panel);border:1px solid var(--ui-border);border-radius:8px;
+    padding:6px 11px;box-shadow:var(--shadow);pointer-events:none;opacity:.92;
+  }
+  .hint b{color:var(--ui-accent);font-weight:600}
+  @media (max-width:860px){
+    .brand p{display:none}
+    input[type=search]{width:104px}
+    input[type=search]:focus{width:126px}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <h1>Couple AI 项目企划书 · 详细思维导图</h1>
+    <p id="meta">三层结构：章节 → 小节 → 要点</p>
+  </div>
+  <div class="tools">
+    <input type="search" id="search" placeholder="搜索要点…" autocomplete="off">
+    <div class="zoom">
+      <button id="zout" title="缩小">−</button>
+      <span id="zval">100%</span>
+      <button id="zin" title="放大">+</button>
+    </div>
+    <button id="home" title="回到根节点并恢复到 100%">回到中心</button>
+    <button id="fit" title="整张导图缩放进一屏">全图总览</button>
+    <button id="expand">展开全部</button>
+    <button id="collapse">只留章节</button>
+    <button id="theme">深色</button>
+    <button id="png" class="primary">导出 PNG</button>
+  </div>
+</header>
+
+<div class="stage" id="stage">
+  <svg id="map" xmlns="http://www.w3.org/2000/svg"></svg>
+  <div class="hint">
+    <b>滚轮</b>上下阅读 · <b>Ctrl/⌘+滚轮</b>缩放 · <b>拖拽</b>平移 · 点章节／小节可折叠 · 看整体点「全图总览」
+  </div>
+</div>
+
+<script>
+(function(){
+"use strict";
+
+/* ===============================================================
+   1. 内容数据 —— 取自《Couple_AI_项目企划书.docx》V1.0
+   三层：章(name+children) → 小节(name+children) → 要点(字符串)
+   =============================================================== */
+
+const DATA = { name: "Couple AI 项目企划书", children: [
+
+  { name: "一、项目背景与立项目的", children: [
+    { name: "1.1 项目背景", children: [
+      "通用助手的四个短板：历史信息管理不足、个性化连续性不够、共同记忆难检索、数据边界不清",
+      "情侣场景持续沉淀长期价值信息：共同经历、重要日期、生活偏好、旅行计划、日常约定",
+      "项目思路：大语言模型负责交互，RAG 负责检索历史记忆，并逐步引入工具调用"
+    ]},
+    { name: "1.2 立项目的", children: [
+      "构建基于大语言模型的自然语言对话系统",
+      "实现面向情侣共同生活场景的专属记忆管理",
+      "利用 RAG 提高历史信息检索与回答的相关性",
+      "建立用户、情侣空间、聊天记录与记忆数据之间的管理机制",
+      "探索 Agent 在生活规划、日期查询和信息辅助中的应用",
+      "通过完整的软件工程实践，积累 AI 应用、后端、数据库与前端经验"
+    ]}
+  ]},
+
+  { name: "二、项目定位与核心理念", children: [
+    { name: "2.1 项目定位", children: [
+      "定位：面向情侣共同生活场景的个性化 AI 助手",
+      "对话能力：结合系统提示词与当前对话上下文生成回答",
+      "记忆能力：把经用户确认的重要信息整理成可检索的长期记忆",
+      "辅助能力：在适当场景调用外部工具，完成日期查询、活动规划等任务"
+    ]},
+    { name: "2.2 产品设计原则", children: [
+      "辅助而非替代：不替代双方真实交流，不代替用户作重要决定",
+      "个性化而非过度推断：回答建立在事实与检索到的记忆上，不把猜测当事实",
+      "可控记忆：用户能查看、修改和删除已保存的记忆",
+      "隐私优先：不默认把全部聊天记录永久转化为长期记忆",
+      "循序渐进：先完成可运行的最小版本，再逐步扩展复杂功能"
+    ]}
+  ]},
+
+  { name: "三、目标用户与使用场景", children: [
+    { name: "3.1 目标用户", children: [
+      "项目初期主要面向一对希望共同记录生活、管理回忆、获得日常辅助的情侣",
+      "后续可根据实际需求扩展为支持多个独立情侣空间的应用"
+    ]},
+    { name: "3.2 典型使用场景", children: [
+      "日常陪伴与交流：日常对话、生活建议、表达整理和沟通辅助",
+      "共同记忆管理：主动保存重要事件，之后用自然语言检索",
+      "个性化建议：结合已保存的地点偏好、预算范围和过往活动记录给建议",
+      "日期与活动规划：查询日期、计算纪念日间隔、整理活动安排",
+      "共同生活信息整理：把双方确认的偏好、计划和重要事项整理为结构化信息"
+    ]}
+  ]},
+
+  { name: "四、功能规划", children: [
+    { name: "4.1 第一阶段：基础 AI 对话", children: [
+      "接入 DeepSeek API",
+      "设计系统提示词",
+      "多轮对话上下文管理",
+      "流式输出",
+      "基础异常处理与日志记录",
+      "阶段目标：建立稳定可运行的 AI 对话模块"
+    ]},
+    { name: "4.2 第二阶段：后端与用户体系", children: [
+      "使用 FastAPI 构建后端接口",
+      "设计用户注册、登录和身份认证",
+      "使用 MySQL 保存用户、聊天记录及业务数据",
+      "设计情侣空间及成员关系",
+      "实现基础权限校验",
+      "阶段目标：从本地脚本转变为具备数据持久化能力的后端服务"
+    ]},
+    { name: "4.3 第三阶段：共同记忆与 RAG", children: [
+      "支持用户主动保存重要记忆",
+      "设计记忆数据结构、分类与元数据",
+      "生成记忆向量",
+      "使用 Chroma 存储向量",
+      "根据问题检索相关记忆",
+      "组合检索结果与当前问题",
+      "提供记忆查看、编辑和删除功能",
+      "阶段目标：建立「记忆保存—语义检索—上下文构建—生成回答」完整 RAG 流程"
+    ]},
+    { name: "4.4 第四阶段：Agent 工具调用", children: [
+      "逐步加入日期计算工具",
+      "纪念日辅助工具",
+      "活动和旅行计划整理工具",
+      "天气查询工具",
+      "对工具调用结果进行整理和自然语言表达",
+      "阶段目标：从单纯回答问题扩展到辅助完成具体任务"
+    ]},
+    { name: "4.5 第五阶段：前端应用", children: [
+      "登录页与用户信息页",
+      "情侣空间页",
+      "聊天界面",
+      "共同记忆列表与详情页",
+      "记忆管理及隐私设置页",
+      "阶段目标：形成可实际使用的前后端分离应用"
+    ]},
+    { name: "4.6 第六阶段：测试与优化", children: [
+      "对话与多轮上下文测试",
+      "RAG 检索测试",
+      "权限与数据隔离测试",
+      "记忆删除与隐私控制测试",
+      "接口异常测试",
+      "阶段目标：形成可验证、可复现的测试结果"
+    ]}
+  ]},
+
+  { name: "五、技术选型与系统架构", children: [
+    { name: "5.1 技术栈", children: [
+      "Python —— AI 核心与后端开发",
+      "DeepSeek API —— 对话生成与任务辅助",
+      "LangChain —— 模型调用、提示词、检索和工具编排",
+      "FastAPI —— 提供业务接口",
+      "MySQL —— 用户、空间、消息及记忆元数据",
+      "Chroma —— 保存和检索记忆向量",
+      "Vue 3 —— 构建交互界面",
+      "Pydantic —— 请求、响应和数据结构校验",
+      "Git —— 代码管理与迭代记录"
+    ]},
+    { name: "5.2 系统架构", children: [
+      "整体采用前后端分离设计",
+      "主链路：Vue 3 前端 → FastAPI 后端 → 业务逻辑与权限校验 → AI 对话／RAG 服务 → DeepSeek API → 前端展示",
+      "RAG 请求额外经过记忆检索模块，召回相关历史记忆后再组合提交模型",
+      "MySQL 负责结构化业务数据，Chroma 负责向量存储与检索",
+      "两者通过记忆 ID、空间 ID 等业务标识建立关联"
+    ]},
+    { name: "5.3 数据模型规划", children: [
+      "User：用户账号与基础资料",
+      "Couple：情侣空间",
+      "CoupleMember：用户与情侣空间之间的成员关系",
+      "Message：聊天消息及必要的会话信息",
+      "Memory：长期记忆正文、类别、来源、创建时间和管理状态",
+      "Conversation：会话标识及会话相关元数据",
+      "结构在业务流程明确后再细化，避免过早设计复杂表结构"
+    ]}
+  ]},
+
+  { name: "六、核心技术方案", children: [
+    { name: "6.1 大语言模型调用", children: [
+      "通过统一的模型调用模块管理 API 地址、模型名称、超时时间和异常处理",
+      "API Key 存储于环境变量或安全的部署配置，不写入源代码、不提交 Git 仓库"
+    ]},
+    { name: "6.2 多轮对话", children: [
+      "根据会话标识保存必要的历史消息",
+      "生成回答时构建符合模型接口要求的消息列表",
+      "对话上下文用于维持当前交流的连贯性",
+      "长期记忆用于跨会话保存和检索重要信息",
+      "两者分别设计，避免无限累积聊天历史"
+    ]},
+    { name: "6.3 检索增强生成（RAG）", children: [
+      "① 用户提交问题并生成查询向量",
+      "② 从当前用户有权访问的记忆集合中检索相关内容",
+      "③ 根据相关性和上下文长度筛选结果",
+      "④ 将记忆、用户问题及必要的对话上下文组合成提示词",
+      "⑤ 调用大语言模型生成回答",
+      "⑥ 返回回答，并在适当情况下提供所依据的记忆来源",
+      "价值：让回答参考实际保存的信息，而非仅依赖模型自身知识"
+    ]},
+    { name: "6.4 Agent 工具调用", children: [
+      "需要外部信息或明确操作能力时，通过 Agent 调用受控工具",
+      "日期计算由确定性的 Python 函数完成",
+      "天气查询由外部天气服务完成",
+      "模型负责理解用户意图、选择合适工具并组织结果"
+    ]}
+  ]},
+
+  { name: "七、隐私、安全与数据治理", children: [
+    { name: "数据隔离", children: [
+      "每个情侣空间的数据具有明确的空间归属",
+      "后端在每次读取、修改和删除操作时验证权限",
+      "不能仅依赖前端传来的空间 ID"
+    ]},
+    { name: "记忆管理", children: [
+      "默认不将所有聊天内容自动永久保存为长期记忆",
+      "优先采用用户主动保存或明确确认的方式",
+      "提供记忆查看、修改和删除能力",
+      "区分原始聊天记录与提炼后的长期记忆"
+    ]},
+    { name: "密钥管理", children: [
+      "API Key 通过环境变量或安全配置注入",
+      ".env 加入 .gitignore",
+      "不在日志、截图和代码仓库中输出密钥",
+      "生产环境使用更严格的密钥管理方式"
+    ]},
+    { name: "模型服务边界", children: [
+      "发送至外部模型 API 的内容遵循最小必要原则",
+      "明确说明数据处理边界",
+      "本地删除记录不必然意味着外部模型服务端的数据也已删除"
+    ]}
+  ]},
+
+  { name: "八、开发计划与阶段验收", children: [
+    { name: "第一阶段：环境配置与 API 调用", children: ["验收：能调用模型并处理异常"] },
+    { name: "第二阶段：Prompt 与多轮对话", children: ["验收：回答符合助手定位，能关联上下文"] },
+    { name: "第三阶段：FastAPI 与数据库", children: ["验收：接口可用，数据能够持久化"] },
+    { name: "第四阶段：用户与情侣空间", children: ["验收：能够认证身份并验证空间权限"] },
+    { name: "第五阶段：RAG 与长期记忆", children: ["验收：能检索相关记忆并用于回答"] },
+    { name: "第六阶段：Agent 工具调用", children: ["验收：至少完成一项可验证的工具任务"] },
+    { name: "第七阶段：Vue 前端", children: ["验收：完成聊天、记忆管理等核心页面"] },
+    { name: "第八阶段：测试与文档", children: ["验收：完成主要测试、技术文档与项目总结"] }
+  ]},
+
+  { name: "九、测试与效果评估", children: [
+    { name: "9.1 功能测试", children: [
+      "验证用户登录与空间管理",
+      "验证聊天功能",
+      "验证记忆保存与删除",
+      "验证 RAG 检索及工具调用"
+    ]},
+    { name: "9.2 RAG 效果评估", children: [
+      "检索结果是否与问题相关，关键记忆能否被正确召回",
+      "无相关记忆时，系统是否能明确说明信息不足",
+      "模型回答是否忠实于检索内容",
+      "可使用 Recall@K 等指标评价检索效果",
+      "比较有无 RAG 两种模式的回答差异"
+    ]},
+    { name: "9.3 隐私与权限测试", children: [
+      "验证不同用户之间的数据是否隔离",
+      "验证无权限访问是否被拒绝",
+      "验证删除操作是否能同步处理关联记忆",
+      "验证系统是否会意外暴露敏感内容"
+    ]},
+    { name: "9.4 对照实验", children: [
+      "组一：基础大语言模型问答",
+      "组二：加入多轮上下文的问答",
+      "组三：加入 RAG 记忆检索的问答",
+      "在相同测试问题下比较相关性、事实一致性、记忆召回率及响应时间"
+    ]}
+  ]},
+
+  { name: "十、项目风险与应对措施", children: [
+    { name: "模型 API 不稳定", children: [
+      "风险：网络波动、服务端超时或模型服务限制",
+      "应对：统一处理超时与异常，控制重试次数并提供清晰错误提示"
+    ]},
+    { name: "长期记忆检索效果不佳", children: [
+      "风险：记忆提取不准确、向量相似度不匹配、检索内容过多导致回答偏离事实",
+      "应对：建立可人工验证的记忆数据集，逐步调整切分策略、检索参数和提示词",
+      "应对：无可靠依据时允许系统承认不知道"
+    ]},
+    { name: "数据隐私风险", children: [
+      "风险：情侣聊天与共同记忆可能涉及敏感信息",
+      "应对：实施空间级权限校验、最小化数据收集",
+      "应对：可控的记忆保存和删除机制，限制日志中的敏感内容"
+    ]},
+    { name: "项目范围过大", children: [
+      "风险：同时开发 AI、后端、数据库、前端与 Agent 可能导致核心功能迟迟无法完成",
+      "应对：采用最小可行产品策略，先完成对话和 RAG，再增加工具调用及界面优化"
+    ]},
+    { name: "项目成本不可控", children: [
+      "风险：大量历史上下文、频繁 API 请求和重复向量计算会增加运行成本",
+      "应对：控制上下文长度，避免不必要的模型调用，合理缓存可复用结果，记录调用量与费用"
+    ]}
+  ]},
+
+  { name: "十一、项目成果规划", children: [
+    { name: "系统与代码", children: [
+      "一套可运行的情侣场景个性化 AI 助手",
+      "一套基于 FastAPI 的后端接口",
+      "一套基于 MySQL 的业务数据管理方案",
+      "一套基于 Chroma 的长期记忆检索模块",
+      "一个支持聊天与记忆管理的 Vue 3 前端"
+    ]},
+    { name: "测试与文档", children: [
+      "一套基础测试数据与功能测试记录",
+      "RAG 效果评估结果",
+      "项目部署说明与架构说明",
+      "数据库设计文档及用户使用说明"
+    ]},
+    { name: "延伸产出", children: [
+      "如用于毕业设计，进一步整理系统设计、核心技术实现、实验分析和论文材料"
+    ]}
+  ]},
+
+  { name: "十二、项目总结", children: [
+    { name: "项目定位", children: [
+      "以情侣共同生活场景为切入点",
+      "探索大语言模型、检索增强生成和工具调用在个性化 AI 应用中的结合方式"
+    ]},
+    { name: "核心重点", children: [
+      "重点不只是完成一个能够聊天的界面",
+      "而是建立一套可持续积累、可检索、可管理且具备权限隔离机制的长期记忆系统"
+    ]},
+    { name: "推进节奏", children: [
+      "初期：以基础对话和多轮上下文为起点",
+      "中期：重点突破长期记忆与 RAG",
+      "后期：完成 Agent、前端和整体测试"
+    ]},
+    { name: "最终目标", children: [
+      "以真实记忆为依据",
+      "以用户控制为前提",
+      "以长期个性化服务为特色"
+    ]}
+  ]}
+]};
+
+/* ===============================================================
+   2. 配色
+   =============================================================== */
+
+const ACCENTS = [
+  "#3B6FF5","#E05A7A","#12A594","#EE8B34","#7B5CE6","#3E9E52",
+  "#D14A3C","#0E93C6","#B85BA8","#8C7A2E","#5A6BD8","#2F9E8F"
+];
+
+const THEME = {
+  light: {
+    stage:"#FAFBFD", rootFill:"#22315A", rootText:"#FFFFFF", rootStroke:"#182444",
+    l3Text:"#57678A", link2:"#C6D1E1", link3:"#D8E0EC",
+    togFill:"#EDF1F9", togText:"#5C6C88", togStroke:"#DDE4EE",
+    chFill:0.13, chStroke:0.42, chText:"#000000", chTextT:0.38, link1:0.58,
+    secFill:0.05, secStroke:0.24, secText:"#000000", secTextT:0.30, dot:0.60
+  },
+  dark: {
+    stage:"#0E1626", rootFill:"#5B84FF", rootText:"#06101F", rootStroke:"#7BA0FF",
+    l3Text:"#93A4BE", link2:"#2B3A54", link3:"#223047",
+    togFill:"#1C2740", togText:"#8497B5", togStroke:"#24314B",
+    chFill:0.24, chStroke:0.62, chText:"#FFFFFF", chTextT:0.44, link1:0.62,
+    secFill:0.11, secStroke:0.32, secText:"#FFFFFF", secTextT:0.30, dot:0.64
+  }
+};
+
+/* ===============================================================
+   3. 几何规格
+   约束：父节点自身高度必须 ≤ 子树最小跨度，否则相邻兄弟会重叠。
+   L2(28) ≤ L3块(24+6=30) ✓   L1(34) ≤ L2块(30) ✓
+   =============================================================== */
+
+const FONT = '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Source Han Sans SC",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif';
+
+const SPEC = [
+  { h:46, padX:24, size:17,   weight:700, minW:210, r:24, tog:0,  box:true  }, // 0 根
+  { h:34, padX:15, size:15,   weight:600, minW:130, r:10, tog:19, box:true  }, // 1 章节
+  { h:28, padX:13, size:13.5, weight:600, minW:104, r:9,  tog:17, box:true  }, // 2 小节
+  { h:24, padX:0,  size:12.8, weight:400, minW:0,   r:0,  tog:0,  box:false }  // 3 要点
+];
+const DOT_LEAD = 15;
+const VGAP = [0, 9, 7, 6];
+const HGAP = 48;
+const L3_MAXW = 320;   // 要点列的最大文字宽度：不折行的话，最长的一条会把整列撑爆
+const L3_LH = 18;      // 要点折行后的行高
+
+function hexToRgb(h){
+  h = h.replace("#","");
+  if (h.length === 3) h = h.split("").map(function(c){ return c + c; }).join("");
+  return [parseInt(h.slice(0,2),16), parseInt(h.slice(2,4),16), parseInt(h.slice(4,6),16)];
+}
+function mix(a, b, t){
+  const A = hexToRgb(a), B = hexToRgb(b);
+  return "#" + [0,1,2].map(function(i){
+    return Math.round(A[i] + (B[i] - A[i]) * t).toString(16).padStart(2,"0");
+  }).join("");
+}
+function esc(s){
+  return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;")
+                  .replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+}
+
+const measureCtx = document.createElement("canvas").getContext("2d");
+function textWidth(str, size, weight){
+  measureCtx.font = weight + " " + size + "px " + FONT;
+  return measureCtx.measureText(str).width;
+}
+
+/* ===============================================================
+   4. 建树
+   =============================================================== */
+
+let uid = 0;
+
+// 章节节点（depth 1）自己就是所属章节；更深的节点继承父级的 chapter。
+// 注意不能直接把 n.chapter 传下去：根的 chapter 是根本身，会导致所有章节都挂到根上。
+function normalize(node, depth, parent, inheritedChapter){
+  const n = { id: uid++, name: node.name, depth: depth, parent: parent, collapsed: false };
+  n.chapter = (depth === 1) ? n : (inheritedChapter || n);
+  n.kids = (node.children || []).map(function(c){
+    return normalize(typeof c === "string" ? { name: c } : c, depth + 1, n, n.chapter);
+  });
+  return n;
+}
+
+const ROOT = normalize(DATA, 0, null, null);
+const chapters = ROOT.kids;
+chapters.forEach(function(ch, i){ ch.accent = ACCENTS[i % ACCENTS.length]; });
+
+const byId = {};
+
+function walkAll2(n, fn, includeHidden){
+  fn(n);
+  if (includeHidden || !n.collapsed) n.kids.forEach(function(k){ walkAll2(k, fn, includeHidden); });
+}
+function walk(n, fn){ walkAll2(n, fn, false); }      // 只走当前可见节点
+function walkAll(n, fn){ walkAll2(n, fn, true); }    // 忽略折叠，走全部
+
+function visibleKids(n){ return (n.kids.length && !n.collapsed) ? n.kids : []; }
+function leafCount(n){
+  return n.kids.length ? n.kids.reduce(function(s, k){ return s + leafCount(k); }, 0) : 1;
+}
+
+walkAll(ROOT, function(n){ byId[n.id] = n; });
+
+// 233 个节点的详细版采用「单侧树」：12 个章节全部排在根节点右侧，纵向自然展开。
+// 之前试过左右分栏，但 4 列 × 两侧 = 画布宽 2588px，按宽度适配只能缩到 0.6，
+// 要点文字只有 7.7px 根本读不了。单侧后总宽约 1283px，1600 宽窗口可用 100% 显示，
+// 代价是变高（约 5000px），靠滚轮纵向平移来读，这也是详细大纲类导图的常规形态。
+chapters.forEach(function(ch){ ch.side = 0; });
+
+/* ===============================================================
+   5. 测量与布局
+   =============================================================== */
+
+const maxW = [0, 0, 0, 0];
+
+// 要点折行：按字符宽度断行（中文可任意断行），避免单条过长撑爆整列
+function wrapText(str, size, weight, maxW){
+  const lines = [];
+  let cur = "";
+  for (const ch of str){
+    const test = cur + ch;
+    if (cur && textWidth(test, size, weight) > maxW){ lines.push(cur); cur = ch; }
+    else cur = test;
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+function measure(){
+  maxW[0] = maxW[1] = maxW[2] = maxW[3] = 0;
+  walk(ROOT, function(n){
+    const s = SPEC[n.depth];
+    if (!s.box){
+      n.lines = wrapText(n.name, s.size, s.weight, L3_MAXW);
+      let wmax = 0;
+      n.lines.forEach(function(l){ wmax = Math.max(wmax, textWidth(l, s.size, s.weight)); });
+      n.w = DOT_LEAD + wmax + 6;
+      n.h = Math.max(s.h, n.lines.length * L3_LH + 6);
+    } else {
+      n.lines = null;
+      n.h = s.h;
+      n.w = Math.max(s.minW, textWidth(n.name, s.size, s.weight) + s.padX * 2 + s.tog);
+    }
+    if (n.w > maxW[n.depth]) maxW[n.depth] = n.w;
+  });
+}
+
+// columnLeft()[i] = 第 (i+1) 层的列左边缘。
+// 注意根节点是 depth 0 且单独用 -w/2 居中，所以这里第 0 项对应 depth 1；
+// 调用方必须用 colX[depth - 1]，否则每一层都会右移一整列，白白空出一列宽度。
+function columnLeft(){
+  const x = [0, 0, 0, 0];
+  x[0] = maxW[0] / 2 + HGAP;
+  for (let d = 1; d < 4; d++) x[d] = x[d-1] + maxW[d-1] + HGAP;
+  return x;
+}
+
+function placeTree(node, cursor){
+  const kids = visibleKids(node);
+  if (!kids.length){
+    node.y = cursor.v;
+    cursor.v += node.h + VGAP[node.depth];
+    return node.y + node.h / 2;
+  }
+  let first = null, last = null;
+  kids.forEach(function(k){
+    const c = placeTree(k, cursor);
+    if (first === null) first = c;
+    last = c;
+  });
+  node.y = (first + last) / 2 - node.h / 2;
+  return node.y + node.h / 2;
+}
+
+function groupTotal(chs){
+  let sum = 0;
+  chs.forEach(function(ch){
+    const c = { v:0 };
+    placeTree(ch, c);
+    sum += c.v - VGAP[1];
+  });
+  return sum;
+}
+
+function placeSide(chs, dir, colX){
+  const cursor = { v: 0 };          // 单侧树从顶部开始向下排，不再垂直居中
+  chs.forEach(function(ch){
+    placeTree(ch, cursor);
+    cursor.v += VGAP[1];
+  });
+  const applyX = function(n){
+    const cx = colX[n.depth - 1];
+    n.x = (dir === 1) ? cx : -cx - n.w;
+    n.kids.forEach(applyX);
+  };
+  chs.forEach(applyX);
+}
+
+/* ===============================================================
+   6. 渲染
+   =============================================================== */
+
+const svg   = document.getElementById("map");
+const stage = document.getElementById("stage");
+const NS    = "http://www.w3.org/2000/svg";
+
+let view = { k:1, tx:0, ty:0 };
+let natBox = { x:0, y:0, w:1, h:1 };
+let gView = null;
+let theme = "light";
+
+function curve(x1, y1, x2, y2){
+  const dx = (x2 - x1) * 0.5;
+  return "M" + x1 + "," + y1 + " C" + (x1 + dx) + "," + y1 +
+         " " + (x2 - dx) + "," + y2 + " " + x2 + "," + y2;
+}
+
+// 节点朝向父节点那一侧的 x
+function anchorIn(n){ return n.side === 1 ? n.x + n.w : n.x; }
+
+function render(){
+  const T = THEME[theme];
+  measure();
+  const colX = columnLeft();
+
+  const right = chapters;                       // 单侧：全部章节在根节点右侧
+  const markSide = function(n, s){ n.side = s; n.kids.forEach(function(k){ markSide(k, s); }); };
+  right.forEach(function(c){ markSide(c, 0); });
+
+  placeSide(right, 1, colX);
+
+  ROOT.side = 0;
+  ROOT.x = -ROOT.w / 2;
+  ROOT.y = 0;                                   // 根节点贴顶，与第一章对齐
+
+  const links = [], nodes = [];
+
+  function drawLinks(n){
+    const kids = visibleKids(n);
+    if (!kids.length) return;
+    const py = n.y + n.h / 2;
+    const stroke = n.depth === 0 ? null : (n.depth === 1 ? T.link2 : T.link3);
+    const wdt = n.depth === 0 ? 2 : (n.depth === 1 ? 1.6 : 1.2);
+    kids.forEach(function(k){
+      // 起点取父节点朝向该子节点的那一侧：根节点左右两侧都要出线
+      const sx = (k.side === 0) ? n.x + n.w : n.x;
+      const col = (n.depth === 0) ? mix(T.stage, k.chapter.accent, T.link1) : stroke;
+      links.push('<path d="' + curve(sx, py, anchorIn(k), k.y + k.h / 2) +
+                 '" fill="none" stroke="' + col + '" stroke-width="' + wdt + '"/>');
+      drawLinks(k);
+    });
+  }
+  drawLinks(ROOT);
+
+  function textX(n){
+    const s = SPEC[n.depth];
+    if (!s.box) return n.side === 1 ? n.x + n.w - DOT_LEAD : n.x + DOT_LEAD;
+    return n.side === 1 ? n.x + n.w - s.padX : n.x + s.padX;
+  }
+  function textAnchor(n){ return n.side === 1 ? "end" : "start"; }
+
+  function drawNode(n){
+    const s = SPEC[n.depth];
+    const cy = n.y + n.h / 2;
+    const accent = n.chapter.accent;
+    const cls = "node" + (n.kids.length ? " clickable" : "");
+    const head = '<g class="' + cls + '" data-id="' + n.id + '">';
+    const tAttrs = 'y="' + cy + '" dy="0.34em" font-family=\'' + FONT +
+                   '\' font-size="' + s.size + '" font-weight="' + s.weight + '"';
+
+    if (n.depth === 0){
+      nodes.push(head +
+        '<rect x="' + n.x + '" y="' + n.y + '" width="' + n.w + '" height="' + n.h +
+          '" rx="' + s.r + '" fill="' + T.rootFill + '" stroke="' + T.rootStroke + '" stroke-width="1.4"/>' +
+        '<text x="0" ' + tAttrs + ' text-anchor="middle" fill="' + T.rootText + '">' +
+          esc(n.name) + '</text></g>');
+      return;
+    }
+
+    if (!s.box){
+      const dotX = n.side === 0 ? n.x + 4 : n.x + n.w - 4;
+      const lines = n.lines || [n.name];
+      const startY = cy - (lines.length - 1) * L3_LH / 2;
+      let t = '<circle cx="' + dotX + '" cy="' + cy + '" r="2.4" fill="' +
+              mix(T.stage, accent, T.dot) + '"/>';
+      lines.forEach(function(ln, i){
+        t += '<text x="' + textX(n) + '" y="' + (startY + i * L3_LH) + '" dy="0.34em" font-family=\'' +
+             FONT + '\' font-size="' + s.size + '" font-weight="' + s.weight +
+             '" text-anchor="' + textAnchor(n) + '" fill="' + T.l3Text + '">' +
+             esc(ln) + '</text>';
+      });
+      nodes.push(head + t + '</g>');
+      return;
+    }
+
+    const isCh = n.depth === 1;
+    const fill = mix(T.stage, accent, isCh ? T.chFill : T.secFill);
+    const strk = mix(T.stage, accent, isCh ? T.chStroke : T.secStroke);
+    const txt  = mix(accent, isCh ? T.chText : T.secText, isCh ? T.chTextT : T.secTextT);
+    let body = '<rect x="' + n.x + '" y="' + n.y + '" width="' + n.w + '" height="' + n.h +
+               '" rx="' + s.r + '" fill="' + fill + '" stroke="' + strk + '" stroke-width="1.1"/>' +
+               '<text x="' + textX(n) + '" ' + tAttrs + ' text-anchor="' + textAnchor(n) +
+               '" fill="' + txt + '">' + esc(n.name) + '</text>';
+    if (n.kids.length){
+      const togCx = n.side === 0 ? n.x + n.w - 12 : n.x + 12;
+      body += '<circle cx="' + togCx + '" cy="' + cy + '" r="7.5" fill="' + T.togFill +
+              '" stroke="' + T.togStroke + '" stroke-width="1"/>' +
+              '<text x="' + togCx + '" y="' + cy + '" dy="0.35em" fill="' + T.togText +
+              '" font-family=\'' + FONT + '\' font-size="9" font-weight="600" text-anchor="middle">' +
+              (n.collapsed ? String(n.kids.length) : "−") + '</text>';
+    }
+    nodes.push(head + body + '</g>');
+  }
+
+  drawNode(ROOT);
+  right.forEach(function(ch){ walk(ch, drawNode); });
+
+  svg.innerHTML =
+    '<rect id="bg" x="0" y="0" width="100%" height="100%" fill="' + T.stage + '"/>' +
+    '<g id="view">' +
+      '<g id="links" fill="none">' + links.join("") + '</g>' +
+      '<g id="nodes">' + nodes.join("") + '</g>' +
+    '</g>';
+
+  gView = document.getElementById("view");
+
+  const PAD = 34;
+  let bb = null;
+  try { bb = gView.getBBox(); } catch(_){}
+  natBox = (bb && bb.width > 0)
+    ? { x:bb.x - PAD, y:bb.y - PAD, w:bb.width + PAD * 2, h:bb.height + PAD * 2 }
+    : { x:-500, y:-500, w:1000, h:1000 };
+
+  applyView();
+  highlight();
+}
+
+/* ===============================================================
+   7. 视图
+   =============================================================== */
+
+function applyView(){
+  if (gView) gView.setAttribute("transform",
+    "translate(" + view.tx + "," + view.ty + ") scale(" + view.k + ")");
+  const z = document.getElementById("zval");
+  if (z) z.textContent = Math.round(view.k * 100) + "%";
+}
+function stageSize(){ const r = stage.getBoundingClientRect(); return { w:r.width, h:r.height }; }
+function syncViewBox(){
+  const s = stageSize();
+  svg.setAttribute("viewBox", "0 0 " + s.w + " " + s.h);
+}
+
+// 默认：横向按可用宽度铺开（不放大），并从顶部开始 —— 打开就先看到第一章
+function homeView(){
+  syncViewBox();
+  const s = stageSize();
+  view.k = Math.max(0.08, Math.min(s.w / natBox.w, 1.0));
+  view.tx = 24 - natBox.x * view.k;             // 左对齐，留一点边距
+  view.ty = 10 - natBox.y * view.k;             // 顶部对齐
+  applyView();
+}
+
+// 全图总览：整张导图缩放进一屏（图很长，这里只是看整体形状与配色分布）
+function fitAll(){
+  syncViewBox();
+  const s = stageSize();
+  const k = Math.min(s.w / natBox.w, s.h / natBox.h) * 0.96;
+  view.k = Math.max(0.05, Math.min(k, 1.6));
+  view.tx = s.w / 2 - (natBox.x + natBox.w / 2) * view.k;
+  view.ty = s.h / 2 - (natBox.y + natBox.h / 2) * view.k;
+  applyView();
+}
+
+function zoomAt(factor, cx, cy){
+  const k2 = Math.max(0.05, Math.min(view.k * factor, 4));
+  const f = k2 / view.k;
+  view.tx = cx - f * (cx - view.tx);
+  view.ty = cy - f * (cy - view.ty);
+  view.k = k2;
+  applyView();
+}
+
+/* ===============================================================
+   8. 交互
+   =============================================================== */
+
+let dragging = false, moved = 0, lastX = 0, lastY = 0, downId = null, userAdjusted = false;
+
+svg.addEventListener("pointerdown", function(e){
+  if (e.button !== 0) return;
+  dragging = true; moved = 0; lastX = e.clientX; lastY = e.clientY;
+  const t = e.target.closest ? e.target.closest(".node.clickable") : null;
+  downId = t ? parseInt(t.getAttribute("data-id"), 10) : null;
+  svg.classList.add("dragging");
+  svg.setPointerCapture(e.pointerId);
+});
+svg.addEventListener("pointermove", function(e){
+  if (!dragging) return;
+  const dx = e.clientX - lastX, dy = e.clientY - lastY;
+  lastX = e.clientX; lastY = e.clientY;
+  moved += Math.abs(dx) + Math.abs(dy);
+  if (moved > 4){ view.tx += dx; view.ty += dy; userAdjusted = true; applyView(); }
+});
+function endDrag(e){
+  if (!dragging) return;
+  dragging = false;
+  svg.classList.remove("dragging");
+  try { svg.releasePointerCapture(e.pointerId); } catch(_){}
+  if (moved <= 4 && downId !== null){
+    const n = byId[downId];
+    if (n && n.kids.length){ n.collapsed = !n.collapsed; render(); }
+  }
+  downId = null;
+}
+svg.addEventListener("pointerup", endDrag);
+svg.addEventListener("pointercancel", endDrag);
+svg.addEventListener("wheel", function(e){
+  e.preventDefault();
+  if (e.ctrlKey || e.metaKey){
+    // Ctrl/⌘ + 滚轮 = 缩放（以指针为锚点）
+    const r = svg.getBoundingClientRect();
+    zoomAt(Math.exp(-e.deltaY * 0.0022), e.clientX - r.left, e.clientY - r.top);
+  } else {
+    // 普通滚轮 = 平移：详细版有约 5000px 高，必须能直接滚着读
+    view.tx -= e.deltaX;
+    view.ty -= e.deltaY;
+    applyView();
+  }
+  userAdjusted = true;
+}, { passive:false });
+
+/* ===============================================================
+   9. 搜索
+   =============================================================== */
+
+let query = "";
+const searchInput = document.getElementById("search");
+
+function searchSets(){
+  const hits = new Set(), keep = new Set();
+  if (!query) return { hits:hits, keep:keep };
+  const q = query.toLowerCase();
+  walkAll(ROOT, function(n){
+    if (n.name.toLowerCase().indexOf(q) >= 0){
+      hits.add(n.id);
+      let p = n.parent;
+      while (p){ keep.add(p.id); p = p.parent; }   // 祖先保持可见，便于看清归属
+    }
+  });
+  return { hits:hits, keep:keep };
+}
+
+function highlight(){
+  const sets = searchSets();
+  svg.querySelectorAll("#nodes .node").forEach(function(el){
+    const id = parseInt(el.getAttribute("data-id"), 10);
+    el.classList.remove("hit","dim");
+    if (!query) return;
+    if (sets.hits.has(id)) el.classList.add("hit");
+    else if (!sets.keep.has(id)) el.classList.add("dim");
+  });
+}
+
+searchInput.addEventListener("input", function(){
+  query = searchInput.value.trim();
+  if (query){
+    // 命中项若被折叠藏起来了，自动展开其祖先链
+    let changed = false;
+    const q = query.toLowerCase();
+    walkAll(ROOT, function(n){
+      if (n.name.toLowerCase().indexOf(q) >= 0){
+        let p = n.parent;
+        while (p){ if (p.collapsed){ p.collapsed = false; changed = true; } p = p.parent; }
+      }
+    });
+    if (changed){ render(); return; }   // render() 末尾会调用 highlight()
+  }
+  highlight();
+});
+
+/* ===============================================================
+   10. 工具栏
+   =============================================================== */
+
+document.getElementById("zin").onclick  = function(){ const s = stageSize(); zoomAt(1.22, s.w/2, s.h/2); userAdjusted = true; };
+document.getElementById("zout").onclick = function(){ const s = stageSize(); zoomAt(1/1.22, s.w/2, s.h/2); userAdjusted = true; };
+document.getElementById("home").onclick = function(){ homeView(); userAdjusted = false; };
+document.getElementById("fit").onclick  = function(){ fitAll(); userAdjusted = true; };
+
+document.getElementById("expand").onclick = function(){
+  walkAll(ROOT, function(n){ n.collapsed = false; });
+  render();
+};
+document.getElementById("collapse").onclick = function(){
+  chapters.forEach(function(ch){ ch.collapsed = true; });
+  render();
+};
+document.getElementById("theme").onclick = function(){
+  theme = theme === "light" ? "dark" : "light";
+  document.documentElement.setAttribute("data-theme", theme);
+  this.textContent = theme === "light" ? "深色" : "浅色";
+  render();
+  if (!userAdjusted) homeView();
+};
+
+/* ===============================================================
+   11. 导出 PNG
+   =============================================================== */
+
+document.getElementById("png").onclick = function(){
+  const btn = this, old = btn.textContent;
+  btn.textContent = "导出中…"; btn.disabled = true;
+  try {
+    const T = THEME[theme], scale = 2;
+    const w = Math.ceil(natBox.w), h = Math.ceil(natBox.h);
+    const out = document.createElementNS(NS, "svg");
+    out.setAttribute("xmlns", NS);
+    out.setAttribute("width", w); out.setAttribute("height", h);
+    out.setAttribute("viewBox", natBox.x + " " + natBox.y + " " + w + " " + h);
+
+    const bg = document.createElementNS(NS, "rect");
+    bg.setAttribute("x", natBox.x); bg.setAttribute("y", natBox.y);
+    bg.setAttribute("width", w);    bg.setAttribute("height", h);
+    bg.setAttribute("fill", T.stage);
+    out.appendChild(bg);
+
+    ["links","nodes"].forEach(function(id){
+      const src = document.getElementById(id);
+      const g = document.createElementNS(NS, "g");
+      const f = src.getAttribute("fill");
+      if (f) g.setAttribute("fill", f);
+      src.childNodes.forEach(function(c){ g.appendChild(c.cloneNode(true)); });
+      g.querySelectorAll(".hit,.dim").forEach(function(n){ n.classList.remove("hit","dim"); });
+      out.appendChild(g);
+    });
+
+    const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(out)],
+                                             { type:"image/svg+xml;charset=utf-8" }));
+    const img = new Image();
+    img.onload = function(){
+      const cv = document.createElement("canvas");
+      cv.width = w * scale; cv.height = h * scale;
+      const cx = cv.getContext("2d");
+      cx.fillStyle = T.stage;
+      cx.fillRect(0, 0, cv.width, cv.height);
+      cx.drawImage(img, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(url);
+      cv.toBlob(function(blob){
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "Couple_AI_详细思维导图_" + (theme === "dark" ? "dark" : "light") + ".png";
+        a.click();
+        setTimeout(function(){ URL.revokeObjectURL(a.href); }, 4000);
+        btn.textContent = old; btn.disabled = false;
+      }, "image/png");
+    };
+    img.onerror = function(){
+      URL.revokeObjectURL(url);
+      btn.textContent = "导出失败"; btn.disabled = false;
+      setTimeout(function(){ btn.textContent = old; }, 1600);
+    };
+    img.src = url;
+  } catch (err){
+    console.error(err);
+    btn.textContent = "导出失败"; btn.disabled = false;
+    setTimeout(function(){ btn.textContent = old; }, 1600);
+  }
+};
+
+/* ===============================================================
+   12. 启动
+   =============================================================== */
+
+window.addEventListener("resize", function(){
+  syncViewBox();
+  if (!userAdjusted) homeView(); else applyView();
+});
+
+if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches){
+  theme = "dark";
+  document.documentElement.setAttribute("data-theme", "dark");
+  document.getElementById("theme").textContent = "浅色";
+}
+
+let nTotal = 0, nLeaf = 0;
+walkAll(ROOT, function(n){ nTotal++; if (!n.kids.length) nLeaf++; });
+document.getElementById("meta").textContent =
+  "章节 → 小节 → 要点 · 共 " + nTotal + " 个节点（" + chapters.length +
+  " 章 / " + nLeaf + " 条要点）· 内容很长，可拖拽平移、滚轮放大";
+
+render();
+homeView();
+})();
+</script>
+</body>
+</html>
