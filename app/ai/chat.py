@@ -71,7 +71,8 @@ histories = {
 def ask(
     prompt: str,
     history: list,
-    show_heartbeat: bool = True
+    label: str = "AI",
+    verbose: bool = True
 ) -> str:
     """流式调用模型并把回答实时打印出来，返回完整回答文本。"""
 
@@ -91,13 +92,14 @@ def ask(
             if chunk.content:
                 if first_token_at is None:
                     first_token_at = time.monotonic() - started
-                    if show_heartbeat:
+                    if verbose:
                         print("\r" + " " * HEARTBEAT_WIDTH + "\r", end="")
-                    print("A: ", end="", flush=True)
+                        print(f"{label}: ", end="", flush=True)
                 parts.append(chunk.content)
 
-                print(chunk.content, end="", flush=True)
-            elif show_heartbeat and first_token_at is None:
+                if verbose:
+                    print(chunk.content, end="", flush=True)
+            elif verbose and first_token_at is None:
                 # 推理阶段 content 为空，但 chunk 仍在持续到达，用它做心跳，
                 # 这样就能直观看到请求是活的、没有被卡住。
                 elapsed = time.monotonic() - started
@@ -108,14 +110,16 @@ def ask(
         # 4. 删除本次调用新增的所有消息
         del history[history_length_before:]
 
-        print("\n[请求失败，本次历史已恢复]", file=sys.stderr)
+        if verbose:
+            print("\n[请求失败，本次历史已恢复]", file=sys.stderr)
 
         # 5. 抛出异常，方便开发阶段排查原因
         raise
 
-    print()
+    if verbose:
+        print()
     total = time.monotonic() - started
-    if first_token_at is not None:
+    if verbose and first_token_at is not None:
         print(
             f"(首个可见 token: {first_token_at:.1f}s，总耗时 {total:.1f}s)",
             file=sys.stderr,
@@ -127,11 +131,11 @@ def ask(
 
 if __name__ == "__main__":
     # 空间 A：建立自己的对话历史
-    ask("我女朋友最喜欢的动物是猫。", histories["couple_A"])
-    ask("我女朋友最喜欢什么动物？", histories["couple_A"])
+    ask("我女朋友最喜欢的动物是猫。", histories["couple_A"], label="A")
+    ask("我女朋友最喜欢什么动物？", histories["couple_A"], label="A")
 
     print("\n========== 切换到空间 B ==========\n")
 
     # 空间 B：建立独立的对话历史
-    ask("我女朋友最喜欢的动物是兔子。", histories["couple_B"])
-    ask("我女朋友最喜欢什么动物？", histories["couple_B"])
+    ask("我女朋友最喜欢的动物是兔子。", histories["couple_B"], label="B")
+    ask("我女朋友最喜欢什么动物？", histories["couple_B"], label="B")
