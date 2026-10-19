@@ -1,0 +1,73 @@
+"""数据库模型。"""
+
+from datetime import datetime, timezone
+from sqlalchemy import UniqueConstraint
+from sqlmodel import Field, SQLModel
+
+def utcnow() -> datetime:
+    """
+    当前时间（带时区）。
+
+    为什么不用 datetime.now()：它给的是"没有时区的本地时间"，数据库会拒绝；
+    而且不带时区的时间一旦换服务器时区，历史数据就全错位。
+
+    """
+    return datetime.now(timezone.utc)
+
+class User(SQLModel, table=True):
+    """一个真人用户"""
+
+    __tablename__ = "users"
+
+    id: int | None = Field(default=None, primary_key=True)
+    username: str = Field(unique=True, index=True)
+    display_name: str = Field(default="")
+    created_at: datetime = Field(default_factory = utcnow)
+
+class CoupleSpace(SQLModel, table=True):
+    """情侣空间"""
+
+    __tablename__ = "couple_spaces"
+
+    id: int | None = Field(default=None, primary_key=True)
+    spacename: str
+    invite_code: str = Field(unique=True)
+    created_at: datetime = Field(default_factory = utcnow)
+    created_by: int | None = Field(default=None, foreign_key="users.id")
+
+class SpaceMember(SQLModel, table=True):
+    """成员关系表"""
+
+    __tablename__ = "space_members"
+    __table_args__ = (UniqueConstraint("space_id", "user_id", name="uq_space_member"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    space_id: int = Field(foreign_key="couple_spaces.id", index=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    role: str = Field(default="owner")
+    joined_at: datetime = Field(default_factory = utcnow)
+
+class Conversation(SQLModel, table=True):
+    """会话表"""
+
+    __tablename__ = "conversations"
+
+    id: int | None = Field(default=None, primary_key=True)
+    space_id: int = Field(foreign_key="couple_spaces.id", index=True)
+    title: str = Field(default="新的会话")
+    created_by: int | None = Field(default=None, foreign_key="users.id")
+    created_at: datetime = Field(default_factory = utcnow)
+    updated_at: datetime = Field(default_factory = utcnow)
+
+class Message(SQLModel, table=True):
+    """消息表"""
+
+    __tablename__ = "messages"
+
+    id: int | None = Field(default=None, primary_key=True)
+    conversation_id: int = Field(foreign_key="conversations.id", index=True)
+    role: str
+    content: str
+    first_token_ms: int | None = Field(default=None)
+    total_ms: int | None = Field(default=None)
+    created_at: datetime = Field(default_factory = utcnow)
