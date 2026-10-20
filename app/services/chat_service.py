@@ -5,7 +5,7 @@ from app.services.space_service import list_messages
 
 
 def build_history(session, conversation_id: int) -> list[BaseMessage]:
-    """把库里的消息还原成模型要的格式。"""
+    """把库里的消息还原成模型要的格式"""
     messages = [SystemMessage(content=system_prompt)]
 
     for row in list_messages(session, conversation_id):
