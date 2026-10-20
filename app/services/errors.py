@@ -1,0 +1,12 @@
+"""
+    业务异常。
+    接口层负责把这些异常翻译成状态码（404 / 403）。
+"""
+
+
+class SpaceNotFound(Exception):
+    """情侣空间不存在。"""
+
+
+class NotSpaceMember(Exception):
+    """用户不是这个空间的成员。"""
