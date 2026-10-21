@@ -1,6 +1,6 @@
 from sqlmodel import select
 
-from app.models import CoupleSpace, SpaceMember, Message
+from app.models import CoupleSpace, SpaceMember, Message, Conversation
 from app.services.errors import NotSpaceMember, SpaceNotFound
 
 def require_membership(session,*, user_id: int, space_id: int):
@@ -27,3 +27,27 @@ def list_messages(session, conversation_id: int) -> list[Message]:
         .where(Message.conversation_id == conversation_id)
         .order_by(Message.id)
     ).all()
+
+def get_or_create_conversation(session, *, space_id: int, user_id: int, title_seed: str) -> Conversation:
+    """拿到这个空间「最近在聊」的会话；没有就新建一个"""
+    # 1. 查这个空间最近活跃的会话
+    conversation = session.exec(
+        select(Conversation)
+        .where(Conversation.space_id == space_id)
+        .order_by(Conversation.updated_at.desc(), Conversation.id.desc())
+    ).first()
+
+    # 2. 有就返回
+    if conversation is not None:
+        return conversation
+
+    # 3. 没有就新建（标题用第一句话的前 20 字）
+    conversation = Conversation(
+        space_id=space_id,
+        created_by=user_id,
+        title=title_seed[:20] or "新的对话",
+    )
+    session.add(conversation)
+    session.commit()
+    session.refresh(conversation)    # ← 拿回数据库分配的 id
+    return conversation
