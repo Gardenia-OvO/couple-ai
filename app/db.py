@@ -24,6 +24,13 @@ def init_db() -> None:
     SQLModel.metadata.create_all(get_engine())
 
 def get_session():
-    """给 FastAPI 用的依赖：每个请求一个会话，请求结束自动关闭。"""
+    """给 FastAPI 用的依赖：每个请求一个会话，请求结束自动关闭"""
     with Session(get_engine()) as session:
         yield session
+
+def reset_engine() -> None:
+    """丢掉当前引擎，下次重新按配置建,测试里切换数据库用"""
+    global _engine
+    if _engine is not None:
+        _engine.dispose()
+    _engine = None

@@ -25,7 +25,7 @@ def save_reply(session, *, conversation, user_content: str, answer: str) -> None
     session.add(conversation)
     session.commit()
 
-def send_message(session, *, user_id: int, space_id: int, content: str, conversation_id: int | None = None, label: str = "AI") -> str:
+def send_message(session, *, user_id: int, space_id: int, content: str, conversation_id: int | None = None, label: str = "AI", stream_factory=None) -> str:
     """完整的一轮对话：授权 → 定位会话 → 拼历史 → 调模型 → 成功才落库"""
     # 1. 授权 —— 必须在最前面，确保安全性，没资格就一个字都不读
     require_membership(session, user_id=user_id, space_id=space_id)
@@ -35,8 +35,9 @@ def send_message(session, *, user_id: int, space_id: int, content: str, conversa
     )
     # 3. 从数据库拼出历史
     history = build_history(session, conversation.id)
-    # 4. 调模型
-    answer = ask(content, history, label=label, verbose=False)
-    # 5.落库
+    # 4. 调模型（只调一次！）
+    answer = ask(content, history, label=label, verbose=False, stream_factory=stream_factory)
+    # 5. 落库
     save_reply(session, conversation=conversation, user_content=content, answer=answer)
+
     return answer
