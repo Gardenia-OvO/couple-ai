@@ -10,6 +10,7 @@
 import os
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -43,6 +44,12 @@ model = ChatOpenAI(
 
 HEARTBEAT_WIDTH = 40
 
+@dataclass
+class Chunk:
+    """一个流式分片，真实调用返回的是 langchain 的 AIMessageChunk，接口上等价"""
+
+    content: str = ""
+
 # 助手的身份与行为边界。作为 system 消息传入，优先级高于用户消息。
 system_prompt = """你是「情侣 AI 助手」，一个只服务于一段亲密关系里的两个人的中文助手。
 
@@ -68,11 +75,34 @@ histories = {
     "couple_B": [SystemMessage(content=system_prompt)]
 }
 
+def make_stream(pieces, fail_after=None):
+    """造一个假的模型流。
+
+    pieces：每次要吐的分片内容
+    fail_after：吐到第几片之前抛错（None = 不抛）
+    """
+    calls = []
+
+    def factory(messages):
+        calls.append(list(messages))      # ① 立刻记录：这次发了什么
+
+        def gen():                        # ② 生成器：迭代时才跑
+            for index, piece in enumerate(pieces):
+                if fail_after is not None and index >= fail_after:
+                    raise RuntimeError("模拟网络中断")
+                yield Chunk(content=piece)
+
+        return gen()                      # ③ 注意括号，返回生成器对象
+
+    factory.calls = calls                 # ④ 把记录挂在函数上，外面能 factory.calls 拿
+    return factory
+
 def ask(
     prompt: str,
     history: list,
     label: str = "AI",
-    verbose: bool = True
+    verbose: bool = True,
+    stream_factory=None,
 ) -> str:
     """流式调用模型并把回答实时打印出来，返回完整回答文本。"""
 
@@ -88,7 +118,8 @@ def ask(
     history.append(HumanMessage(content=prompt))
     try:
         # 3. 正常执行流式请求
-        for chunk in model.stream(history):
+        stream = (stream_factory or model.stream)(history)
+        for chunk in stream:
             if chunk.content:
                 if first_token_at is None:
                     first_token_at = time.monotonic() - started
