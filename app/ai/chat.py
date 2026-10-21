@@ -27,20 +27,33 @@ load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 _no_proxy = {h.strip() for h in os.environ.get("NO_PROXY", "").split(",") if h.strip()}
 os.environ["NO_PROXY"] = os.environ["no_proxy"] = ",".join(sorted(_no_proxy | {API_HOST}))
 
-api_key = os.getenv("DEEPSEEK_API_KEY")
-if not api_key:
-    raise ValueError("没有读取到 DEEPSEEK_API_KEY，请检查项目根目录的 .env 文件")
+_model: ChatOpenAI | None = None
 
-model = ChatOpenAI(
-    model="deepseek-flash",
-    api_key=api_key,
-    base_url=f"https://{API_HOST}",
-    streaming=True,
-    # 流式下这是相邻两个 chunk 的最大间隔，而不是整段回复的上限，
-    # 所以推理再久也不会被误杀。
-    timeout=60,
-    max_retries=1,
-)
+
+def get_model() -> ChatOpenAI:
+    """惰性创建模型客户端，进程内复用同一个。
+
+    为什么不在模块顶层直接建：那样一 import 就要求 API Key 存在，
+    没配 Key 的环境（别人 clone 下来、CI、纯跑测试）连导入都会失败。
+    导入模块应该是「把工具拿进工具箱」，不是「开始干活」。
+    """
+    global _model
+    if _model is None:
+        api_key = os.getenv("DEEPSEEK_API_KEY")
+        if not api_key:
+            raise ValueError("没有读取到 DEEPSEEK_API_KEY，请检查项目根目录的 .env 文件")
+
+        _model = ChatOpenAI(
+            model="deepseek-flash",
+            api_key=api_key,
+            base_url=f"https://{API_HOST}",
+            streaming=True,
+            # 流式下这是相邻两个 chunk 的最大间隔，而不是整段回复的上限，
+            # 所以推理再久也不会被误杀。
+            timeout=60,
+            max_retries=1,
+        )
+    return _model
 
 HEARTBEAT_WIDTH = 40
 
@@ -118,7 +131,7 @@ def ask(
     history.append(HumanMessage(content=prompt))
     try:
         # 3. 正常执行流式请求
-        stream = (stream_factory or model.stream)(history)
+        stream = (stream_factory or get_model().stream)(history)
         for chunk in stream:
             if chunk.content:
                 if first_token_at is None:
