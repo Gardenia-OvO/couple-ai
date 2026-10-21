@@ -1,5 +1,6 @@
 from langchain_core.messages import (AIMessage, BaseMessage, HumanMessage, SystemMessage)
 
+from app.models import Message, utcnow
 from app.ai.chat import system_prompt
 from app.services.space_service import list_messages
 
@@ -15,3 +16,11 @@ def build_history(session, conversation_id: int) -> list[BaseMessage]:
             messages.append(AIMessage(content=row.content))
 
     return messages
+
+def save_reply(session, *, conversation, user_content: str, answer: str) -> None:
+    """把这一轮的提问和回答一起写进去"""
+    session.add(Message(conversation_id=conversation.id, role="user", content=user_content))
+    session.add(Message(conversation_id=conversation.id, role="assistant", content=answer))
+    conversation.updated_at = utcnow()
+    session.add(conversation)
+    session.commit()
