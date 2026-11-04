@@ -23,6 +23,7 @@ class User(SQLModel, table=True):
     username: str = Field(unique=True, index=True)
     display_name: str = Field(default="")
     created_at: datetime = Field(default_factory = utcnow)
+    password_hash: str = Field(default="")
 
 class CoupleSpace(SQLModel, table=True):
     """情侣空间"""
