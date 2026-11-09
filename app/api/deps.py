@@ -4,14 +4,23 @@ from fastapi import Depends, Header, HTTPException
 from sqlmodel import Session
 
 from app.db import get_session
+from app.security import decode_token
 
 
-def current_user_id(x_user_id: int | None = Header(default=None)) -> int:
-    """从请求头 X-User-Id 取当前用户。
+def current_user_id(authorization: str | None = Header(default=None)) -> int:
+    """从 Authorization: Bearer <token> 里解出当前用户。
 
-    ⚠️ 开发阶段的临时身份，没有安全性：改成别人的 id 就能冒充别人。
-    真正的登录（JWT）属于后续工作，到时候只改这一个函数。
+    三条路都指向同一个结果：401。
+    - 没带这个头
+    - 不是 "Bearer xxx" 的形状
+    - token 验签不过 / 过期 / 是乱码
     """
-    if x_user_id is None:
-        raise HTTPException(status_code=401, detail="缺少 X-User-Id 请求头")
-    return x_user_id
+    if authorization is None or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="缺少有效的 Authorization 头")
+
+    token = authorization.removeprefix("Bearer ")
+    user_id = decode_token(token)
+    if user_id is None:
+        raise HTTPException(status_code=401, detail="登录已失效，请重新登录")
+
+    return user_id

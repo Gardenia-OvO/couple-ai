@@ -62,3 +62,18 @@ def demo(session):
         "space_a": space_a.id,
         "space_b": space_b.id,
     }
+
+
+@pytest.fixture()
+def client(session):
+    """HTTP 测试用的客户端，和 session 共用同一个临时库。
+
+    依赖 session 是为了保证：库已经建好表了，TestClient 才启动。
+    TestClient 的 with 会触发 lifespan（里面又调一次 init_db，空操作，安全）。
+    """
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    with TestClient(app) as c:
+        yield c

@@ -9,9 +9,15 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
+from app.api.routes.auth import router as auth_router
 from app.api.routes.chat import router as chat_router
 from app.db import init_db
-from app.services.errors import NotSpaceMember, SpaceNotFound
+from app.services.errors import (
+    InvalidCredentials,
+    NotSpaceMember,
+    SpaceNotFound,
+    UsernameAlreadyExist,
+)
 
 
 @asynccontextmanager
@@ -26,6 +32,7 @@ app = FastAPI(title="Couple AI", version="0.2.0", lifespan=lifespan)
 
 # ② 挂路由
 app.include_router(chat_router, prefix="/api")
+app.include_router(auth_router, prefix="/api")
 
 
 # ③ 注册异常处理
@@ -37,6 +44,16 @@ def _space_not_found(request, exc):
 @app.exception_handler(NotSpaceMember)
 def _not_space_member(request, exc):
     return JSONResponse(status_code=403, content={"error": "NotSpaceMember", "detail": str(exc)})
+
+
+@app.exception_handler(UsernameAlreadyExist)
+def _username_taken(request, exc):
+    return JSONResponse(status_code=409, content={"error": "UsernameAlreadyExist", "detail": str(exc)})
+
+
+@app.exception_handler(InvalidCredentials)
+def _invalid_credentials(request, exc):
+    return JSONResponse(status_code=401, content={"error": "InvalidCredentials", "detail": str(exc)})
 
 
 @app.get("/health")

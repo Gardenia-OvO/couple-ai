@@ -10,3 +10,9 @@ class SpaceNotFound(Exception):
 
 class NotSpaceMember(Exception):
     """用户不是这个空间的成员。"""
+
+class UsernameAlreadyExist(Exception):
+    """用户名已存在。"""
+
+class InvalidCredentials(Exception):
+    """用户名或密码错误。"""

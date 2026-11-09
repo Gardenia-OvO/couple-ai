@@ -11,3 +11,22 @@ class ChatRequest(SQLModel):
 class ChatResponse(SQLModel):
     """回答"""
     answer: str
+
+class RegisterRequest(SQLModel):
+    username: str
+    password: str
+
+
+class LoginRequest(SQLModel):
+    username: str
+    password: str
+
+
+class RegisterResponse(SQLModel):
+    id: int
+    username: str
+
+
+class TokenResponse(SQLModel):
+    token: str
+    token_type: str = "bearer"
