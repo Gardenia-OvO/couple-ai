@@ -6,6 +6,8 @@ from sqlmodel import Session
 from app import db as db_module
 from app.models import CoupleSpace, SpaceMember, User
 
+from tests.helpers import TEST_SECRET
+
 
 @pytest.fixture()
 def session(tmp_path, monkeypatch):
@@ -77,3 +79,13 @@ def client(session):
 
     with TestClient(app) as c:
         yield c
+
+
+@pytest.fixture(autouse=True)
+def jwt_secret(monkeypatch):
+    """每条测试都给一把确定的密钥。
+
+    autouse=True：几乎每条测试都会间接签/验 token，
+    改成逐个声明迟早会漏一条。
+    """
+    monkeypatch.setenv("JWT_SECRET", TEST_SECRET.decode())

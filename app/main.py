@@ -6,8 +6,19 @@ FastAPI 应用入口。
 
 from contextlib import asynccontextmanager
 
+from app import config
+
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
+
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# 必须在导入 app.* 之前执行 —
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+
 
 from app.api.routes.auth import router as auth_router
 from app.api.routes.chat import router as chat_router
@@ -19,9 +30,9 @@ from app.services.errors import (
     UsernameAlreadyExist,
 )
 
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    config.load()
     init_db()          # 应用启动时建表
     yield
 

@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter, Depends
 from sqlmodel import Session
+from app.api.deps import get_secret
 
 from app.db import get_session
 from app.schemas import LoginRequest, RegisterRequest, RegisterResponse, TokenResponse
@@ -19,6 +20,6 @@ def register(payload: RegisterRequest, session: Session = Depends(get_session)) 
 
 
 @router.post("/login", response_model=TokenResponse, summary="登录")
-def login(payload: LoginRequest, session: Session = Depends(get_session)) -> TokenResponse:
+def login(payload: LoginRequest, session: Session = Depends(get_session), secret: bytes = Depends(get_secret)) -> TokenResponse:
     user = authenticate(session, username=payload.username, password=payload.password)
-    return TokenResponse(token=create_token(user.id))
+    return TokenResponse(token=create_token(user.id, secret))

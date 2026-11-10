@@ -7,6 +7,8 @@
 
 from app.security import create_token
 
+from tests.helpers import TEST_SECRET
+
 
 def auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -21,7 +23,7 @@ def test_missing_token_401(client, demo):
 
 def test_forged_token_401(client, demo):
     """签名不对的 token → 401（改一位签名）。"""
-    token = create_token(demo["ming"])
+    token = create_token(demo["ming"], TEST_SECRET)
     forged = token[:-3] + ("AAA" if not token.endswith("AAA") else "BBB")
     r = client.post(
         f"/api/spaces/{demo['space_a']}/chat",
@@ -41,7 +43,7 @@ def test_other_space_member_403(client, demo):
     r = client.post(
         f"/api/spaces/{demo['space_a']}/chat",
         json={"content": "我想偷看"},
-        headers=auth(create_token(demo["gang"])),
+        headers=auth(create_token(demo["gang"], TEST_SECRET)),
     )
     print(r.status_code, r.json())
     assert r.status_code == 403
@@ -52,7 +54,8 @@ def test_space_not_exist_404(client, demo):
     r = client.post(
         "/api/spaces/999999/chat",
         json={"content": "有这个地方吗"},
-        headers=auth(create_token(demo["ming"])),
+        headers=auth(create_token(demo["ming"], TEST_SECRET)),
     )
     print(r.status_code, r.json())
     assert r.status_code == 404
+

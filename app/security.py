@@ -22,7 +22,6 @@ import os
 import json
 import time
 
-SECRET = os.getenv("JWT_SECRET", "dev-only-insecure-secret").encode()
 
 # 代价参数：n 越大越慢越安全。2**14 在本机约 40ms/次，够用且不明显卡顿。
 SCRYPT_N = 2 ** 14
@@ -66,7 +65,7 @@ def verify_password(password: str, stored: str) -> bool:
         # 注意：stored 是脏数据（空串、少一段、不是 base64）时必须返回 False，
         return False
 
-def create_token(user_id: int, ttl_seconds: int = 24*3600) -> str:
+def create_token(user_id: int,  secret: bytes, ttl_seconds: int = 24*3600) -> str:
     """签发 JWT：sub 放 user_id，exp 是过期时间"""
     header = {"alg": "HS256", "typ": "JWT"}
     payload = {"sub": str(user_id), "exp": int(time.time()) + ttl_seconds}
@@ -75,16 +74,16 @@ def create_token(user_id: int, ttl_seconds: int = 24*3600) -> str:
     p = _b64url(json.dumps(payload, separators=(",", ":")).encode())
     # ② signing_input = h + "." + p
     signing_input = h + "." + p
-    sig = _b64url(hmac.new(SECRET, signing_input.encode(), hashlib.sha256).digest())
+    sig = _b64url(hmac.new(secret, signing_input.encode(), hashlib.sha256).digest())
     return signing_input + "." + sig
 
-def decode_token(token: str) -> int | None:
+def decode_token(token: str, secret: bytes) -> int | None:
     """验签并把 sub 解成 user_id。任何不对劲都返回 None。"""
     try:
         # ① 拆三段（段数不对会 ValueError，被 except 接住）
         head_b64, payload_b64, sig_b64 = token.split(".")
         # ② 用 SECRET 对 "h.p" 重算签名，和收到的第三段 hmac.compare_digest
-        expected = _b64url(hmac.new(SECRET, f"{head_b64}.{payload_b64}".encode(), hashlib.sha256).digest())
+        expected = _b64url(hmac.new(secret, f"{head_b64}.{payload_b64}".encode(), hashlib.sha256).digest())
         if not hmac.compare_digest(expected, sig_b64):
             return None
         # ③ 对不上 → return None

@@ -3,6 +3,10 @@
 from app.ai.chat import Chunk
 
 
+# 测试专用的签名密钥。必须是 bytes（hmac 不接受 str），
+# 而环境变量只能是 str —— 两处形态不同，但来源是这一个常量。
+TEST_SECRET = b"test-only-secret-0123456789abcdef"
+
 def make_stream(pieces, fail_after=None):
     """造一个假的模型流。
 
@@ -32,3 +36,5 @@ def make_stream(pieces, fail_after=None):
 def describe(messages):
     """把消息列表摊成一段文本，方便断言。"""
     return "\n".join(f"{type(m).__name__}: {m.content}" for m in messages)
+
+
