@@ -16,3 +16,6 @@ class UsernameAlreadyExist(Exception):
 
 class InvalidCredentials(Exception):
     """用户名或密码错误。"""
+
+class ConversationNotFound(Exception):
+    """会话不存在。"""

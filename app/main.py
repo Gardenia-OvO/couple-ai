@@ -22,8 +22,11 @@ load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 from app.api.routes.auth import router as auth_router
 from app.api.routes.chat import router as chat_router
+from app.api.routes.conversations import router as conversations_router
+from app.api.routes.spaces import router as spaces_router
 from app.db import init_db
 from app.services.errors import (
+    ConversationNotFound,
     InvalidCredentials,
     NotSpaceMember,
     SpaceNotFound,
@@ -44,12 +47,21 @@ app = FastAPI(title="Couple AI", version="0.2.0", lifespan=lifespan)
 # ② 挂路由
 app.include_router(chat_router, prefix="/api")
 app.include_router(auth_router, prefix="/api")
+app.include_router(spaces_router, prefix="/api")
+app.include_router(conversations_router, prefix="/api")
 
 
 # ③ 注册异常处理
 @app.exception_handler(SpaceNotFound)
 def _space_not_found(request, exc):
     return JSONResponse(status_code=404, content={"error": "SpaceNotFound", "detail": str(exc)})
+
+
+@app.exception_handler(ConversationNotFound)
+def _conversation_not_found(request, exc):
+    return JSONResponse(
+        status_code=404, content={"error": "ConversationNotFound", "detail": str(exc)}
+    )
 
 
 @app.exception_handler(NotSpaceMember)
