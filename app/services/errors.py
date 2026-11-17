@@ -19,3 +19,6 @@ class InvalidCredentials(Exception):
 
 class ConversationNotFound(Exception):
     """会话不存在。"""
+
+class InvalidInviteCode(Exception):
+    """邀请码无效（没有空间用这个码）。"""

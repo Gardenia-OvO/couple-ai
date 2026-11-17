@@ -64,3 +64,22 @@ class MessagePage(SQLModel):
     """一页消息。has_more 让客户端知道「还要不要再请求」。"""
     items: list[MessageOut]
     has_more: bool
+
+# ── 空间生命周期（第五天）─────────────────────────────────────
+
+class CreateSpaceRequest(SQLModel):
+    """建空间：只需要一个名字，邀请码由服务端生成。"""
+    spacename: str
+
+
+class JoinSpaceRequest(SQLModel):
+    """凭邀请码加入。"""
+    invite_code: str
+
+
+class MemberOut(SQLModel):
+    """花名册里的一条。带 username 是因为 user_id 对人没有意义。"""
+    user_id: int
+    username: str
+    role: str
+    joined_at: datetime

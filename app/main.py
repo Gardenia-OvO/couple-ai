@@ -27,6 +27,7 @@ from app.api.routes.spaces import router as spaces_router
 from app.db import init_db
 from app.services.errors import (
     ConversationNotFound,
+    InvalidInviteCode,
     InvalidCredentials,
     NotSpaceMember,
     SpaceNotFound,
@@ -55,6 +56,13 @@ app.include_router(conversations_router, prefix="/api")
 @app.exception_handler(SpaceNotFound)
 def _space_not_found(request, exc):
     return JSONResponse(status_code=404, content={"error": "SpaceNotFound", "detail": str(exc)})
+
+
+@app.exception_handler(InvalidInviteCode)
+def _invalid_invite_code(request, exc):
+    return JSONResponse(
+        status_code=404, content={"error": "InvalidInviteCode", "detail": str(exc)}
+    )
 
 
 @app.exception_handler(ConversationNotFound)

@@ -4,13 +4,25 @@
 授权逻辑一行都不在这里——它在 space_service 里。
 """
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from sqlmodel import Session
 
 from app.api.deps import current_user_id
 from app.db import get_session
-from app.schemas import ConversationOut, SpaceOut
-from app.services.space_service import list_conversations, list_my_spaces
+from app.schemas import (
+    ConversationOut,
+    CreateSpaceRequest,
+    JoinSpaceRequest,
+    MemberOut,
+    SpaceOut,
+)
+from app.services.space_service import (
+    create_space,
+    join_space,
+    list_conversations,
+    list_members,
+    list_my_spaces,
+)
 
 router = APIRouter(prefix="/spaces", tags=["空间"])
 
@@ -39,3 +51,45 @@ def space_conversations(
     # 空间不存在 → SpaceNotFound(404)；不是成员 → NotSpaceMember(403)
     conversations = list_conversations(session, user_id=user_id, space_id=space_id)
     return [ConversationOut.model_validate(conversation) for conversation in conversations]
+
+
+@router.post("", response_model=SpaceOut, status_code=201, summary="建一个情侣空间")
+def new_space(
+    payload: CreateSpaceRequest,
+    session: Session = Depends(get_session),
+    user_id: int = Depends(current_user_id),
+) -> SpaceOut:
+    # 创建者会被服务层自动写成 owner
+    space = create_space(session, user_id=user_id, spacename=payload.spacename)
+    return SpaceOut.model_validate(space)
+
+
+@router.post("/join", response_model=SpaceOut, summary="凭邀请码加入")
+def join(
+    payload: JoinSpaceRequest,
+    response: Response,
+    session: Session = Depends(get_session),
+    user_id: int = Depends(current_user_id),
+) -> SpaceOut:
+    space, created = join_space(session, user_id=user_id, invite_code=payload.invite_code)
+    # 幂等：第一次加入 201，已经在里面了就 200 —— 点两下不该看到报错
+    response.status_code = 201 if created else 200
+    return SpaceOut.model_validate(space)
+
+
+@router.get("/{space_id}/members", response_model=list[MemberOut], summary="空间成员")
+def space_members(
+    space_id: int,
+    session: Session = Depends(get_session),
+    user_id: int = Depends(current_user_id),
+) -> list[MemberOut]:
+    rows = list_members(session, user_id=user_id, space_id=space_id)
+    return [
+        MemberOut(
+            user_id=user.id,
+            username=user.username,
+            role=member.role,
+            joined_at=member.joined_at,
+        )
+        for member, user in rows
+    ]
