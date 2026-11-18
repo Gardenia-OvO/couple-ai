@@ -38,3 +38,7 @@ def describe(messages):
     return "\n".join(f"{type(m).__name__}: {m.content}" for m in messages)
 
 
+
+def auth(token: str) -> dict:
+    """Authorization 请求头。两个以上测试文件要用，就别各写一遍。"""
+    return {"Authorization": f"Bearer {token}"}

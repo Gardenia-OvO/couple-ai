@@ -7,11 +7,7 @@
 
 from app.security import create_token
 
-from tests.helpers import TEST_SECRET
-
-
-def auth(token: str) -> dict:
-    return {"Authorization": f"Bearer {token}"}
+from tests.helpers import TEST_SECRET, auth
 
 
 def test_missing_token_401(client, demo):
