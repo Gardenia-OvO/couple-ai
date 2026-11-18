@@ -72,3 +72,15 @@ class Message(SQLModel, table=True):
     first_token_ms: int | None = Field(default=None)
     total_ms: int | None = Field(default=None)
     created_at: datetime = Field(default_factory = utcnow)
+
+class Memory(SQLModel, table=True):
+    """情侣共享的长期记忆表"""
+
+    __tablename__ = "memories"
+
+    id: int | None = Field(default=None, primary_key=True)
+    space_id: int = Field(foreign_key="couple_spaces.id", index=True)
+    content: str
+    category: str = Field(default="其他")
+    created_by: int | None = Field(default=None, foreign_key="users.id")
+    created_at: datetime = Field(default_factory=utcnow)
