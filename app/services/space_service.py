@@ -215,7 +215,6 @@ def join_space(session, *, user_id: int, invite_code: str) -> tuple[CoupleSpace,
       - **幂等**：已经是成员 → 直接返回 (空间, False)，不报错、不重复插
       - 新加入 → 建 SpaceMember(role="partner")，返回 (空间, True)
     """
-    # 大小写不敏感：码是给人手输的，用户不会关心大小写
     code = invite_code.strip().upper()
 
     space = session.exec(select(CoupleSpace).where(CoupleSpace.invite_code == code)).first()

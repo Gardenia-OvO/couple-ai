@@ -7,7 +7,6 @@ from tests.helpers import TEST_SECRET, auth
 def headers_for(demo, who: str) -> dict:
     return auth(create_token(demo[who], TEST_SECRET))
 
-
 def make_conversation(session, demo, space: str = "space_a", count: int = 5) -> int:
     """在指定空间里造一个会话，塞 count 条消息，返回会话 id。
 
@@ -19,16 +18,12 @@ def make_conversation(session, demo, space: str = "space_a", count: int = 5) -> 
     session.commit()
     session.refresh(conversation)      # ← 拿回数据库分配的 id
 
-    # TODO 1：往这个会话里塞 count 条消息，内容依次是 m0, m1, ..., m{count-1}
-    #   提示：Message(conversation_id=conversation.id, role="user", content=f"m{i}")
-    #        role 没有默认值；循环跑完要 commit，不然 client 走另一个连接读不到。
-
+    # 往这个会话里塞 count 条消息，内容依次是 m0, m1, ..., m{count-1}
     for i in range(count):
         session.add(Message(conversation_id=conversation.id, role="user", content=f"m{i}"))
     session.commit()
 
     return conversation.id
-
 
 def page(client, conversation_id: int, headers: dict, offset: int, limit: int = 2) -> dict:
     """取一页，顺便断言这个请求本身是成功的（所以只能用在 happy path）。"""
@@ -39,10 +34,6 @@ def page(client, conversation_id: int, headers: dict, offset: int, limit: int = 
     )
     assert r.status_code == 200, r.text
     return r.json()
-
-
-# ── 主角：翻页 ────────────────────────────────────────────────
-
 
 def test_pages_cover_all_messages_once(client, session, demo):
     """5 条消息、limit=2 → 三页 2 + 2 + 1，拼起来不漏不重，最后一页 has_more=False。"""
@@ -66,10 +57,6 @@ def test_pages_cover_all_messages_once(client, session, demo):
     ids = [m["id"] for m in items]
     assert len(set(ids)) == len(ids) == 5
 
-
-# ── 下面三条是样板：请求怎么写、状态码怎么断言 ─────────────
-
-
 def test_other_members_conversation(client, session, demo):
     """会话造在 space_b，ming（space_a 的人）来读。"""
     conversation_id = make_conversation(session, demo, space="space_b", count=1)
@@ -78,7 +65,6 @@ def test_other_members_conversation(client, session, demo):
         headers=headers_for(demo, "ming"),
     )
     assert r.status_code == 403
-
 
 def test_missing_conversation(client, session, demo):
     r = client.get("/api/conversations/999999/messages", headers=headers_for(demo, "ming"))
@@ -101,7 +87,6 @@ def test_limit_out_of_range(client, session, demo):
         headers=headers,
     )
     assert (too_small.status_code, too_big.status_code) == (422, 422)
-
 
 def test_last_page_exactly_full_is_not_has_more(client, session, demo):
     """4 条消息、limit=2：第二页正好装满 2 条，但后面没有了 → has_more 必须是 False。
