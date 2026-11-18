@@ -140,3 +140,58 @@ def test_join_with_invalid_code_404(client, demo):
     """码不对 → 404（InvalidInviteCode）。这条守的是「异常 → 状态码」的映射。"""
     r = client.post("/api/spaces/join", json={"invite_code": "ZZZZZZZZ"}, headers=token_of(demo, "gang"))
     assert r.status_code == 404
+
+
+# ── 从 scripts/check_spaces.py 搬进来的最后 5 条 ─────────────
+
+
+def test_invite_code_is_human_readable(client, demo):
+    """邀请码是给人转述的：8 位、只用字母表和数字、不含 0/O/1/I。
+
+    这条守的是 INVITE_ALPHABET 被改坏——它是常量，改坏了不会有任何报错，
+    只会让用户收到一串"看起来像 0 其实是 O"的码。
+    """
+    from app.services.space_service import INVITE_ALPHABET
+
+    r = client.post("/api/spaces", json={"spacename": "可读码"}, headers=token_of(demo, "ming"))
+    code = r.json()["invite_code"]
+
+    assert len(code) == 8
+    assert all(ch in INVITE_ALPHABET for ch in code)
+    assert not set(code) & set("0O1I")
+
+
+def test_joiner_becomes_partner(client, demo):
+    """新加入的人是 partner，不是 owner。
+
+    注意 demo 夹具建成员时没传 role，默认是 owner —— 所以这里只断言
+    "这次加入的那个人"的角色，不去断言整个花名册。
+    """
+    client.post("/api/spaces/join", json={"invite_code": "AAA111"}, headers=token_of(demo, "gang"))
+
+    roster = client.get(f"/api/spaces/{demo['space_a']}/members", headers=token_of(demo, "ming")).json()
+    roles = {m["username"]: m["role"] for m in roster}
+
+    assert roles["gang"] == "partner"
+
+
+def test_join_code_is_case_insensitive(client, demo):
+    """码是手输的，用户不会关心大小写：小写也能进，而且进的是同一个空间。"""
+    r = client.post("/api/spaces/join", json={"invite_code": "aaa111"}, headers=token_of(demo, "gang"))
+
+    assert r.status_code == 201
+    assert r.json()["id"] == demo["space_a"]
+
+
+def test_members_403_for_outsider(client, demo):
+    """花名册里有谁、谁叫什么名字，不该让空间外的人看见。"""
+    r = client.get(f"/api/spaces/{demo['space_a']}/members", headers=token_of(demo, "gang"))
+    assert r.status_code == 403
+
+
+def test_create_space_echoes_spacename(client, demo):
+    """建完直接能用的前提：返回里得有你刚写的那个名字。"""
+    r = client.post("/api/spaces", json={"spacename": "明明的新家"}, headers=token_of(demo, "ming"))
+
+    assert r.status_code == 201
+    assert r.json()["spacename"] == "明明的新家"
