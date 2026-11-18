@@ -22,3 +22,11 @@ class ConversationNotFound(Exception):
 
 class InvalidInviteCode(Exception):
     """邀请码无效（没有空间用这个码）。"""
+
+
+class MemoryNotFound(Exception):
+    """记忆不存在。"""
+
+
+class NotMemoryOwner(Exception):
+    """是空间成员，但这条记忆不是你记的。"""

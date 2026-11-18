@@ -83,3 +83,19 @@ class MemberOut(SQLModel):
     username: str
     role: str
     joined_at: datetime
+
+# ── 长期记忆（第五天 · B 块）──────────────────────────────────
+
+class CreateMemoryRequest(SQLModel):
+    """记一条。类别给默认值，前端只填正文也能用。"""
+    content: str
+    category: str = "其他"
+
+
+class MemoryOut(SQLModel):
+    """一条记忆。带 created_by，前端才能标「谁记的」——它同时是删除权限的依据。"""
+    id: int
+    content: str
+    category: str
+    created_by: int | None
+    created_at: datetime

@@ -23,10 +23,13 @@ load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 from app.api.routes.auth import router as auth_router
 from app.api.routes.chat import router as chat_router
 from app.api.routes.conversations import router as conversations_router
+from app.api.routes.memories import router as memories_router
 from app.api.routes.spaces import router as spaces_router
 from app.db import init_db
 from app.services.errors import (
     ConversationNotFound,
+    MemoryNotFound,
+    NotMemoryOwner,
     InvalidInviteCode,
     InvalidCredentials,
     NotSpaceMember,
@@ -50,6 +53,7 @@ app.include_router(chat_router, prefix="/api")
 app.include_router(auth_router, prefix="/api")
 app.include_router(spaces_router, prefix="/api")
 app.include_router(conversations_router, prefix="/api")
+app.include_router(memories_router, prefix="/api")
 
 
 # ③ 注册异常处理
@@ -75,6 +79,16 @@ def _conversation_not_found(request, exc):
 @app.exception_handler(NotSpaceMember)
 def _not_space_member(request, exc):
     return JSONResponse(status_code=403, content={"error": "NotSpaceMember", "detail": str(exc)})
+
+
+@app.exception_handler(MemoryNotFound)
+def _memory_not_found(request, exc):
+    return JSONResponse(status_code=404, content={"error": "MemoryNotFound", "detail": str(exc)})
+
+
+@app.exception_handler(NotMemoryOwner)
+def _not_memory_owner(request, exc):
+    return JSONResponse(status_code=403, content={"error": "NotMemoryOwner", "detail": str(exc)})
 
 
 @app.exception_handler(UsernameAlreadyExist)
