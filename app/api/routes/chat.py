@@ -1,14 +1,37 @@
-"""对话接口"""
+"""对话接口
+
+两个版本并存，不是过渡期的临时状态：
+  POST /spaces/{id}/chat         一次性返回完整回答 —— 命令行、脚本、测试好用；
+  POST /spaces/{id}/chat/stream  边生成边返回（SSE）—— 前端要的"边想边答"。
+
+两边的落库规则完全一样：**整轮成功才写**，失败一个字都不留。
+"""
+
+import json
+import logging
 
 from fastapi import APIRouter, Depends
+from fastapi.responses import StreamingResponse
 from sqlmodel import Session
 
 from app.api.deps import current_user_id
 from app.db import get_session
 from app.schemas import ChatRequest, ChatResponse
-from app.services.chat_service import send_message
+from app.services.chat_service import prepare_turn, send_message, stream_reply
 
 router = APIRouter(prefix="/spaces", tags=["对话"])
+
+log = logging.getLogger(__name__)
+
+
+def sse(payload: dict) -> str:
+    """一个 SSE 事件。
+
+    SSE 是纯文本协议，靠**空行**分帧，所以正文里绝不能出现裸换行。
+    json.dumps 会把换行转义成 \\n 两个字符（模型回答里常有多行），
+    正好把这个问题解决掉 —— 这也是这里不手写 f"data: {piece}" 的原因。
+    """
+    return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
 @router.post("/{space_id}/chat", response_model=ChatResponse, summary="发一条消息")
@@ -25,3 +48,44 @@ def chat(
         content=payload.content,
     )
     return ChatResponse(answer=answer)
+
+
+@router.post("/{space_id}/chat/stream", summary="发一条消息（流式）")
+def chat_stream(
+    space_id: int,
+    payload: ChatRequest,
+    session: Session = Depends(get_session),
+    user_id: int = Depends(current_user_id),
+) -> StreamingResponse:
+    # 拒绝点全部在这一行里做完：403 / 404 还能以正常状态码返回。
+    # 一旦下面返回了 StreamingResponse，HTTP 就锁定 200 了。
+    conversation, history = prepare_turn(
+        session, user_id=user_id, space_id=space_id, content=payload.content
+    )
+
+    def frames():
+        try:
+            for piece in stream_reply(
+                session,
+                conversation=conversation,
+                content=payload.content,
+                history=history,
+            ):
+                yield sse({"delta": piece})
+        except Exception:
+            # 生成中断。此时库里没有任何东西（stream_reply 还没走到落库），
+            # 但客户端手里已经有半句话了 —— 必须告诉它"作废"。
+            log.warning("流式回答中断，本轮不落库", exc_info=True)
+            yield sse({"error": "生成中断，这条消息没有保存"})
+            return
+
+        yield sse({"done": True})
+
+    return StreamingResponse(
+        frames(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",    # 别让任何一层缓存住一条流
+            "X-Accel-Buffering": "no",      # nginx 默认会攒满缓冲区再转发，那样就白流了
+        },
+    )
