@@ -1,7 +1,7 @@
 from langchain_core.messages import (AIMessage, BaseMessage, HumanMessage, SystemMessage)
 
-from app.models import Message, utcnow
-from app.ai.chat import system_prompt, ask
+from app.models import Conversation, Message, utcnow
+from app.ai.chat import system_prompt, ask, stream_answer
 from app.services.memory_service import retrieve_memories
 from app.services.space_service import list_messages, require_membership, get_or_create_conversation
 
@@ -57,3 +57,45 @@ def send_message(session, *, user_id: int, space_id: int, content: str, conversa
     save_reply(session, conversation=conversation, user_content=content, answer=answer)
 
     return answer
+
+
+# ── 流式版：拆成「能拒绝的准备」和「不能拒绝的过程」两半 ──────────────
+#
+# send_message 是一次调用里做完五件事。流式不能这么写，因为一旦开始
+# 往外吐字节，HTTP 状态码就定死在 200 上了。所以要把它们按
+# 「这时候还来不来得及拒绝」切开：
+#
+#   prepare_turn  —— 授权 / 定位会话 / 拼历史。全是拒绝点，必须同步做完。
+#   stream_reply  —— 调模型 / 边吐边攒 / 全成功了才落库。这里再出事，只能断流。
+
+def prepare_turn(
+    session, *, user_id: int, space_id: int, content: str
+) -> tuple[Conversation, list[BaseMessage]]:
+    """流式之前必须同步做完的三件事：授权、定位会话、拼历史。
+
+    **为什么不能塞进生成器里**：生成器函数被调用时函数体一行都不执行，
+    403 / 404 会拖到第一次 next() 才抛——那时 200 已经发出去了，
+    状态码再也改不回来。能拒绝的检查，必须在返回 StreamingResponse 之前做完。
+    """
+    require_membership(session, user_id=user_id, space_id=space_id)
+    conversation = get_or_create_conversation(
+        session, space_id=space_id, user_id=user_id, title_seed=content
+    )
+    return conversation, build_history(session, conversation.id, space_id)
+
+
+def stream_reply(
+    session, *, conversation, content: str, history: list[BaseMessage], stream_factory=None
+):
+    """边吐边攒：一片一片给出去，**全部成功之后**才写库。
+
+    失败时生成器就地中断，save_reply 一行都没执行，所以数据库里不会留下
+    半句 AI 回复。已经吐到客户端的那半句，只能由客户端自己丢弃
+    —— 这正是要发 error 事件的原因。
+    """
+    parts: list[str] = []
+    for piece in stream_answer(content, history, stream_factory=stream_factory):
+        parts.append(piece)
+        yield piece
+
+    save_reply(session, conversation=conversation, user_content=content, answer="".join(parts))

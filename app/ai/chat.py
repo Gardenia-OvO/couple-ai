@@ -173,6 +173,23 @@ def ask(
     return answer
 
 
+def stream_answer(prompt: str, history: list, stream_factory=None):
+    """流式版的 ask：一出来就交出去，不管落库、不打屏。
+
+    和 ask 的三处不同，都是故意的：
+    ① 不碰 history —— HTTP 场景每轮都从数据库重建历史，
+       不存在「失败了要回滚内存历史」这回事；
+    ② 不打印、不心跳 —— 那些是终端里的东西，接口层没人看；
+    ③ 它是**生成器**：调用时函数体一行都不执行，第一次 next() 才开始建连接。
+       调用方必须当心这一点（见 chat_service.prepare_turn）。
+    """
+    messages = [*history, HumanMessage(content=prompt)]
+    stream = (stream_factory or get_model().stream)(messages)
+    for chunk in stream:
+        if chunk.content:
+            yield chunk.content
+
+
 if __name__ == "__main__":
     # 空间 A：建立自己的对话历史
     ask("我女朋友最喜欢的动物是猫。", histories["couple_A"], label="A")
