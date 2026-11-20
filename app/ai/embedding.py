@@ -1,57 +1,64 @@
 """嵌入：把一段文本变成一串定长的数。
 
-**这里的实现是占位品，不是真的语义嵌入。** 它做的是「字符 hash 分桶」：
-每个字（和相邻两字）用 md5 摊到一个固定维度上，带正负号累加。
+两种后端，由环境变量 `EMBED_BACKEND` 选：
 
-能做到的三件事：
-  1. 同一段文本永远得到同一个向量（md5 跨进程稳定，不像内置 hash()）；
-  2. 不同文本几乎必然得到不同向量；
-  3. 分享字词的文本（「不吃香菜」和「香菜不吃」）会有一点相似度。
+  - `fastembed`（默认）：BAAI/bge-small-zh-v1.5，512 维，**真语义**。
+    首次运行会从 HF 镜像下载约 95MB 的模型，之后走本地缓存。
+  - `placeholder`：字符 hash 分桶，64 维，**完全没有语义**。
+    它不懂意思，只保证「同一句话永远同一个向量、不同话基本不同」。
+    `pytest` 用这个（见 tests/conftest.py），因为测试不能依赖网络和 100MB 模型。
 
-做不到的事，一定要记住：
-  - 它不懂意思。「不吃香菜」和「讨厌香菜」在它眼里毫不相干；
-  - 相似度的数值没有语义含义，第 2 块的检索效果在这个基础上评估没有意义。
-  第 4 块换成真模型时，整个 embed 的**函数体**会被替换掉，
-  外面的调用方（retrieve_memories）一行不用改 —— 这就是把接缝留在这里的理由。
+为什么要留两套：测试守的是「接口的形状与性质」（定长、稳定、可区分），
+这些性质与后端无关；而「检索准不准」只能拿真模型量，那是
+`scripts/eval_retrieval.py` 的事。把这两件事混在一起，会导致要么测试很慢，
+要么效果没人量。
+
+接缝只有一个 `embed()`：换模型、换后端、以后塞进 Chroma，调用方都不动。
 """
 
 import hashlib
+import os
 
 import numpy as np
 
-# 输出维度。改这个数会改变所有已存的向量，所以换真模型前它就是个占位值。
-EMBED_DIM = 64
+# 国内直连 huggingface.co 会 TLS 断流（2026-11-20 实测），必须走镜像。
+# 用 setdefault，让外部显式设置的值优先。
+os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
 
-# 固定的盐。不写死的话，换个前缀所有向量都会变，和历史数据对不上。
-_SALT = b"couple-ai/placeholder-embed/v1"
+MODEL_NAME = "BAAI/bge-small-zh-v1.5"
+
+BACKEND = os.environ.get("EMBED_BACKEND", "fastembed")
+
+# 两个后端的维度必须各自固定：它可以随后端变，但不可以在同一后端里变。
+EMBED_DIM = 512 if BACKEND == "fastembed" else 64
+
+_model = None
 
 
-def _grams(text: str):
-    """单字 + 相邻两字。
+def _get_model():
+    """懒加载：测试和 health check 不该为一个没用到的东西付 95MB 的下载。"""
+    global _model
+    if _model is None:
+        from fastembed import TextEmbedding
 
-    只取单字的话，「香菜不吃」和「不吃香菜」拿到的是同一批字符，
-    向量会完全一样；加上两字组合，顺序就参与进来了。
-    """
-    for ch in text:
-        yield ch
-    for i in range(len(text) - 1):
-        yield text[i : i + 2]
+        _model = TextEmbedding(model_name=MODEL_NAME)
+    return _model
 
 
 def embed(text: str) -> list[float]:
     """文本 → EMBED_DIM 个浮点数。
 
-    每个 n-gram 贡献 +1 或 -1：落在哪一维、给什么符号，都由 md5 决定。
-    用 md5 而不是 Python 的 hash()，是因为 hash() 每个进程带不同的随机种子
-    —— 同样一句话，重启一次就换一个向量，第 2 块的检索会莫名失效。
+    空文本返回全零向量（两种后端一致）。这不是偷懒：`cosine` 对零向量
+    有明确处理（返回 0.0），而一个会抛异常的分支只会让调用方到处写 try。
     """
-    vec = np.zeros(EMBED_DIM, dtype=float)
-    for gram in _grams(text):
-        digest = hashlib.md5(_SALT + gram.encode("utf-8")).digest()
-        index = int.from_bytes(digest[:4], "big") % EMBED_DIM
-        sign = 1.0 if digest[4] & 1 else -1.0
-        vec[index] += sign
-    return [float(x) for x in vec]
+    if BACKEND == "placeholder":
+        return _placeholder_embed(text)
+
+    if not text.strip():
+        return [0.0] * EMBED_DIM
+
+    vector = next(iter(_get_model().embed([text])))
+    return [float(x) for x in vector]
 
 
 def cosine(a: list[float], b: list[float]) -> float:
@@ -67,3 +74,38 @@ def cosine(a: list[float], b: list[float]) -> float:
     if norm == 0.0:
         return 0.0
     return float(va @ vb / norm)
+
+
+# ── 以下是占位后端 ────────────────────────────────────────────────────
+#
+# 留着不是为了「以后可能用得上」，而是因为 tests/conftest.py 默认走它：
+# 105 条测试要在 3 秒内跑完，不能因为嵌入模型而变成「先下 95MB」。
+
+_SALT = b"couple-ai/placeholder-embed/v1"
+
+
+def _grams(text: str):
+    """单字 + 相邻两字。
+
+    只取单字的话，「香菜不吃」和「不吃香菜」拿到的是同一批字符，
+    向量会完全一样；加上两字组合，顺序就参与进来了。
+    """
+    for ch in text:
+        yield ch
+    for i in range(len(text) - 1):
+        yield text[i : i + 2]
+
+
+def _placeholder_embed(text: str) -> list[float]:
+    """字符 hash 分桶，带正负号。
+
+    用 md5 而不是 Python 的 hash()，因为 hash() 每个进程带随机种子：
+    同样一句话，重启一次就换一个向量，检索会莫名失效。
+    """
+    vec = np.zeros(EMBED_DIM, dtype=float)
+    for gram in _grams(text):
+        digest = hashlib.md5(_SALT + gram.encode("utf-8")).digest()
+        index = int.from_bytes(digest[:4], "big") % EMBED_DIM
+        sign = 1.0 if digest[4] & 1 else -1.0
+        vec[index] += sign
+    return [float(x) for x in vec]

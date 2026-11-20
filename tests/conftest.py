@@ -1,12 +1,24 @@
 """测试夹具：每个测试一个全新数据库 + 一份最小数据。"""
 
+import os
+
 import pytest
 from sqlmodel import Session
 
-from app import db as db_module
-from app.models import CoupleSpace, SpaceMember, User
+# 必须在 import app.* 之前设置：app.ai.embedding 在导入时读这个变量。
+#
+# 测试用占位后端（字符 hash），不加载 95MB 的嵌入模型。理由是这两件事本来
+# 就不该混：这里守的是「接口的形状与性质」，模型准不准由
+# scripts/eval_retrieval.py 量。否则 105 条测试会从 3 秒变成「先联网下模型」。
+#
+# 用 setdefault 而不是直接赋值：想临时验证真后端时
+# `EMBED_BACKEND=fastembed pytest` 仍然有效，不会被这里覆盖。
+os.environ.setdefault("EMBED_BACKEND", "placeholder")
 
-from tests.helpers import TEST_SECRET
+from app import db as db_module  # noqa: E402
+from app.models import CoupleSpace, SpaceMember, User  # noqa: E402
+
+from tests.helpers import TEST_SECRET  # noqa: E402
 
 
 @pytest.fixture()
