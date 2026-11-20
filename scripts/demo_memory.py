@@ -61,10 +61,15 @@ add_memory(
     category="饮食",
 )
 
-print("=== 拼进 system prompt 的那一段 ===")
-print(build_system_prompt(session, space_id=space.id).split("已经记下的事")[-1].strip())
-
 question = "今晚我想点个外卖，你觉得吃什么好？"
+
+print("=== 拼进 system prompt 的那一段 ===")
+print(
+    build_system_prompt(session, space_id=space.id, query=question)
+    .split("已经记下的事")[-1]
+    .strip()
+)
+
 print("\n=== 问 ===")
 print(question)
 

@@ -8,8 +8,8 @@
 """
 
 from app.models import Memory
-from app.services.memory_service import MEMORY_CONTEXT_LIMIT
-from app.services.chat_service import send_message
+from app.services.chat_service import MEMORY_USAGE_RULES, send_message
+from app.services.memory_service import MEMORY_CONTEXT_LIMIT, MEMORY_TOP_K
 
 from tests.helpers import make_stream
 
@@ -45,12 +45,31 @@ def test_memory_reaches_the_model(session, demo):
 
 
 def test_no_memory_keeps_prompt_untouched(session, demo):
-    """没有记忆时，prompt 一个字都不该变 —— 不然「已经记下的事」会是个空标题。"""
+    """没有记忆时，prompt 一个字都不该变 —— 不然「已经记下的事」会是个空标题。
+
+    使用规则也一起不出现：它是「这一节怎么用」的说明，没有这一节就不该有它，
+    否则 prompt 里会多出一条指向空列表的规则。
+    """
     from app.ai.chat import system_prompt
 
     system = ask(session, demo)
 
     assert system == system_prompt
+    assert MEMORY_USAGE_RULES not in system
+
+
+def test_memory_section_carries_usage_rules(session, demo):
+    """有记忆时，必须附带「不要硬凑 / 没有记下就直说」的规则。
+
+    企划书 9.2 的后两条验收靠这一段落地：检索出来的几条**不保证相关**，
+    所以模型得被告知「宁可不答，也别拿猜测补成一条记忆」。
+    """
+    remember(session, demo, content="我不吃香菜")
+
+    system = ask(session, demo, "今晚吃什么")
+
+    assert MEMORY_USAGE_RULES in system
+    assert "没有记下" in system  # 措辞可以改，这句意思不许丢
 
 
 def test_other_spaces_memory_does_not_leak(session, demo):
@@ -65,11 +84,17 @@ def test_other_spaces_memory_does_not_leak(session, demo):
 
 
 def test_prompt_carries_at_most_limit(session, demo):
-    """第一层没有检索，全靠上限兜住成本：25 条只带最近 20 条。"""
+    """25 条记忆，进 prompt 的必须被上限兜住，且不少于 top-k。
+
+    第一层时这里断言的是「正好 20」，因为那时是「全取最近的」。
+    换成「相关 ∪ 最近」之后，实际带的是并集（≤ TOP_K + RECENT_N），
+    所以断言变成区间 —— **改的是数字，不是守的性质**：
+    上限依然必须在，检索依然必须真的取到东西。
+    """
     for index in range(25):
         remember(session, demo, content=f"第 {index} 条")
 
     system = ask(session, demo)
 
     carried = [line for line in system.splitlines() if line.startswith("- [")]
-    assert len(carried) == MEMORY_CONTEXT_LIMIT
+    assert MEMORY_TOP_K <= len(carried) <= MEMORY_CONTEXT_LIMIT

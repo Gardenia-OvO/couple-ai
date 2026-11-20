@@ -5,25 +5,58 @@ from app.ai.chat import system_prompt, ask, stream_answer
 from app.services.memory_service import retrieve_memories
 from app.services.space_service import list_messages, require_membership, get_or_create_conversation
 
+# 记忆那一节的标题。抽成常量不是为了复用，是为了让测试能断言「这一节到底在不在」
+# 不必去糊一段字符串。
+MEMORY_SECTION_TITLE = "## 这段关系里已经记下的事"
 
-def build_system_prompt(session, *, space_id: int) -> str:
+# 记忆那一节的**使用规则**。
+#
+# 为什么规则必须跟着这一节走，而不是写进 system_prompt 里：没有记忆时整节
+# 都不出现，而 system_prompt 里若常驻一条「下列记录……」就变成了空指代。
+# 规则管的是这一节怎么用，所以它属于这一节。
+#
+# 两条都来自企划书 9.2：「检索结果是否与问题相关」「无相关记忆时能否明确
+# 说明信息不足」。第一条防的是硬扯，第二条防的是拿猜测补成记忆。
+MEMORY_USAGE_RULES = """\
+使用规则：
+1. 只在与当前问题确实相关时使用上面的记录；无关的就当没看见，
+   不要为了让回答显得"记得"而把它们硬扯进来。
+2. 如果这些记录不足以回答问题，就直接说这件事没有记下，不要编造细节来填满。
+"""
+
+
+def build_system_prompt(session, *, space_id: int, query: str) -> str:
     """人设 + 这段关系里已经记下的事。
 
     记忆是**关系级**的（存在 space_id 上，不是 user_id 上）：
     小红记下的忌口，小明问晚饭时也该用上。没有记忆时返回原样的人设，
     prompt 一个字都不变 —— 空列表不该留下一个空标题。
+
+    `query` 是用户这次问的话：检索要拿它算相似度，而**这句话只能从这里流下去**——
+    一旦在这儿丢掉，retrieve_memories 内部再也拿不到。
+
+    有记忆时，除了记录本身，还要附上一段使用规则（见 MEMORY_USAGE_RULES）：
+    检索出来的几条**不保证相关**，模型得知道「宁可不答，不要硬凑」。
     """
-    rows = retrieve_memories(session, space_id=space_id)
+    rows = retrieve_memories(session, space_id=space_id, query=query)
     if not rows:
         return system_prompt
 
     lines = "\n".join(f"- [{row.category}] {row.content}" for row in rows)
-    return f"{system_prompt}\n\n## 这段关系里已经记下的事\n{lines}"
+    return f"{system_prompt}\n\n{MEMORY_SECTION_TITLE}\n{lines}\n\n{MEMORY_USAGE_RULES}"
 
 
-def build_history(session, conversation_id: int, space_id: int) -> list[BaseMessage]:
-    """把库里的消息还原成模型要的格式"""
-    messages = [SystemMessage(content=build_system_prompt(session, space_id=space_id))]
+def build_history(
+    session, conversation_id: int, space_id: int, query: str
+) -> list[BaseMessage]:
+    """把库里的消息还原成模型要的格式。
+
+    `query` 只是路过：它不属于「历史」，但 system prompt 那一条要用它
+    去挑记忆，所以必须跟着往下走。
+    """
+    messages = [
+        SystemMessage(content=build_system_prompt(session, space_id=space_id, query=query))
+    ]
 
     for row in list_messages(session, conversation_id):
         if row.role == "user":
@@ -50,7 +83,7 @@ def send_message(session, *, user_id: int, space_id: int, content: str, conversa
         session, space_id=space_id, user_id=user_id, title_seed=content
     )
     # 3. 从数据库拼出历史
-    history = build_history(session, conversation.id, space_id)
+    history = build_history(session, conversation.id, space_id, content)
     # 4. 调模型（只调一次！）
     answer = ask(content, history, label=label, verbose=False, stream_factory=stream_factory)
     # 5. 落库
@@ -81,13 +114,13 @@ def prepare_turn(
     conversation = get_or_create_conversation(
         session, space_id=space_id, user_id=user_id, title_seed=content
     )
-    return conversation, build_history(session, conversation.id, space_id)
+    return conversation, build_history(session, conversation.id, space_id, content)
 
 
 def stream_reply(
     session, *, conversation, content: str, history: list[BaseMessage], stream_factory=None
 ):
-    """边吐边攒：一片一片给出去，**全部成功之后**才写库。
+    """边吐边攒：一片一片给出去，全部成功之后才写库。
 
     失败时生成器就地中断，save_reply 一行都没执行，所以数据库里不会留下
     半句 AI 回复。已经吐到客户端的那半句，只能由客户端自己丢弃
