@@ -16,6 +16,7 @@ from sqlmodel import Session
 os.environ.setdefault("EMBED_BACKEND", "placeholder")
 
 from app import db as db_module  # noqa: E402
+from app.ai import vector_store  # noqa: E402
 from app.models import CoupleSpace, SpaceMember, User  # noqa: E402
 
 from tests.helpers import TEST_SECRET  # noqa: E402
@@ -23,19 +24,25 @@ from tests.helpers import TEST_SECRET  # noqa: E402
 
 @pytest.fixture()
 def session(tmp_path, monkeypatch):
-    """每个测试一个全新的临时 SQLite 文件。
+    """每个测试一个全新的临时 SQLite 文件 + 一个全新的向量索引目录。
 
     用临时文件而不是内存库：内存库在连接池下每条连接都是独立的空库，
     容易出现「建表连的是 A 连接、查询走的是 B 连接」这类诡异问题。
+
+    索引目录也必须每个测试一份：Chroma 是持久化的，共用一个目录时
+    上一个测试的记忆会漂进下一个测试的检索结果里。
     """
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'test.db'}")
+    monkeypatch.setenv("CHROMA_DIR", str(tmp_path / "chroma"))
     db_module.reset_engine()
     db_module.init_db()
+    vector_store.reset()
 
     with Session(db_module.get_engine()) as s:
         yield s
 
     db_module.reset_engine()
+    vector_store.reset()
 
 
 @pytest.fixture()

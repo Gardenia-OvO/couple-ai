@@ -5,3 +5,6 @@ __pycache__/
 .idea/
 *.db
 .pytest_cache/
+
+# 向量索引（派生数据，随时可重建）
+data/

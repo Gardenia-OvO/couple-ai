@@ -19,6 +19,9 @@ import os
 import tempfile
 
 os.environ["DATABASE_URL"] = f"sqlite:///{tempfile.mkdtemp()}/eval.db"
+# 向量索引也必须落在临时目录：否则每跑一次评估就往仓库的 data/chroma 里
+# 塞一个「评估空间」的索引，下次真实检索会带着它一起算。
+os.environ["CHROMA_DIR"] = tempfile.mkdtemp()
 
 from sqlmodel import Session, select  # noqa: E402
 
