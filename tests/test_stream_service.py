@@ -1,7 +1,8 @@
 """流式的服务层：边吐边攒，成功才落库。
 
-这一层要守三件事：
+这一层要守四件事：
   ① 分片按顺序、按内容出去（不能攒到最后一次性给）
+  ④ 事件是 (kind, payload) 二元组：路由层靠 kind 决定发哪种帧
   ② 吐到一半时库里还是空的（"攒成功才落库"不是"边吐边写"）
   ③ 授权不延迟：越权在 prepare_turn 就炸，不会拖到流里
 """
@@ -31,11 +32,11 @@ def test_pieces_come_out_one_by_one(session, demo):
             conversation=conversation,
             content="她最喜欢什么动物？",
             history=history,
-            stream_factory=factory,
+            model=factory,
         )
     )
 
-    assert pieces == ["根据", "你之前说的", "，应该是猫"]
+    assert pieces == [("delta", "根据"), ("delta", "你之前说的"), ("delta", "，应该是猫")]
 
 
 def test_nothing_is_saved_until_the_stream_ends(session, demo):
@@ -48,9 +49,9 @@ def test_nothing_is_saved_until_the_stream_ends(session, demo):
         conversation=conversation,
         content="她最喜欢什么动物？",
         history=history,
-        stream_factory=factory,
+        model=factory,
     )
-    assert next(gen) == "猫"
+    assert next(gen) == ("delta", "猫")
     assert session.exec(select(Message)).all() == [], "还没吐完就落库了"
 
     list(gen)  # 吐完
@@ -73,11 +74,11 @@ def test_midway_failure_writes_nothing(session, demo):
             conversation=conversation,
             content="她最喜欢什么动物？",
             history=history,
-            stream_factory=factory,
+            model=factory,
         ):
             received.append(piece)
 
-    assert received == ["根据你之前说的，"], "半句应该已经出去了（客户端要自己丢）"
+    assert received == [("delta", "根据你之前说的，")], "半句应该已经出去了（客户端要自己丢）"
     assert session.exec(select(Message)).all() == [], "失败的一轮不能留下任何消息"
 
 
@@ -100,7 +101,7 @@ def test_streaming_keeps_history_for_the_next_turn(session, demo):
             conversation=conversation,
             content="我女朋友最喜欢的动物是猫。",
             history=history,
-            stream_factory=make_stream(["好的，记住了。"]),
+            model=make_stream(["好的，记住了。"]),
         )
     )
 

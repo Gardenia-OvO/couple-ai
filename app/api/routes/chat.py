@@ -5,6 +5,8 @@
   POST /spaces/{id}/chat/stream  边生成边返回（SSE）—— 前端要的"边想边答"。
 
 两边的落库规则完全一样：**整轮成功才写**，失败一个字都不留。
+两边的工具能力也一样（第六阶段）：都会先问模型「要不要查日期」，只是流式版
+把中间过程也发出来——多了两种帧，见 `stream_reply` 的说明。
 """
 
 import json
@@ -65,13 +67,21 @@ def chat_stream(
 
     def frames():
         try:
-            for piece in stream_reply(
+            for kind, value in stream_reply(
                 session,
                 conversation=conversation,
                 content=payload.content,
                 history=history,
             ):
-                yield sse({"delta": piece})
+                if kind == "delta":
+                    yield sse({"delta": value})
+                elif kind == "tool":
+                    # 让客户端知道「在干活」，而不是看起来卡住了
+                    yield sse({"tool": value})
+                else:
+                    # 心跳：SSE 里以冒号开头的行是注释，任何客户端都会忽略它，
+                    # 但它在网络上是一个真实字节，足以让中间层知道连接活着。
+                    yield ": ping\n\n"
         except Exception:
             # 生成中断。此时库里没有任何东西（stream_reply 还没走到落库），
             # 但客户端手里已经有半句话了 —— 必须告诉它"作废"。

@@ -7,28 +7,23 @@
 """
 
 import json
-from types import SimpleNamespace
-
 from sqlmodel import select
 
 from app.models import Message
 from app.security import create_token
 
-from tests.helpers import TEST_SECRET, auth, make_stream
+from tests.helpers import TEST_SECRET, ScriptedChat, auth, make_stream, text, tool_round
 
 
 def headers_for(demo, who: str) -> dict:
     return auth(create_token(demo[who], TEST_SECRET))
 
 
-def use_fake_model(monkeypatch, pieces, fail_after=None):
-    """把真实模型换成假流。只换 get_model 这一处，
-    stream_answer / stream_reply / 路由三层的真代码都要跑到。"""
-    factory = make_stream(pieces, fail_after=fail_after)
-    monkeypatch.setattr(
-        "app.ai.chat.get_model",
-        lambda: SimpleNamespace(stream=factory),
-    )
+def use_fake_model(monkeypatch, pieces, fail_after=None, delay=0.0):
+    """把真实模型换掉。只换 `agent.get_model` 这一处，
+    stream_tools / stream_reply / 心跳 / 路由四层的真代码都要跑到。"""
+    factory = make_stream(pieces, fail_after=fail_after, delay=delay)
+    monkeypatch.setattr("app.ai.agent.get_model", lambda: factory)
     return factory
 
 
@@ -38,6 +33,9 @@ def parse_frames(body: str) -> list[dict]:
     for block in body.split("\n\n"):
         block = block.strip()
         if not block:
+            continue
+        if block.startswith(":"):
+            # 心跳是 SSE 注释行（": ping"），规范要求客户端忽略，解析时也必须跳过
             continue
         assert block.startswith("data: "), f"帧格式不对：{block!r}"
         events.append(json.loads(block.removeprefix("data: ")))
@@ -163,3 +161,62 @@ def session_rows(client, demo) -> list[dict]:
         f"/api/conversations/{conversations[0]['id']}/messages", headers=headers
     )
     return page.json()["items"]
+
+
+# ── 第六阶段：流式里的工具调用与心跳 ──────────────────────────
+
+
+def use_scripted_model(monkeypatch, *rounds):
+    """把真模型换成一个「按轮给剧本」的假模型（能分片吐 tool_calls）。"""
+    model = ScriptedChat(*rounds)
+    monkeypatch.setattr("app.ai.agent.get_model", lambda: model)
+    return model
+
+
+def test_tool_frame_arrives_before_the_answer(client, demo, monkeypatch):
+    """模型要工具时，客户端先收到一帧 tool，再收到正文。
+
+    这一帧的意义不是给用户看的日志，而是「还活着」：工具往返和随后的推理
+    期间一个字节都没有，没有它，前端只能把连接当成卡死。
+    """
+    use_scripted_model(
+        monkeypatch,
+        tool_round("today"),
+        text("今天是 2026-11-22。"),
+    )
+
+    _, _, body = stream_chat(client, demo, content="今天几号？")
+    events = parse_frames(body)
+
+    assert events[0] == {"tool": "today"}
+    assert "".join(e.get("delta", "") for e in events) == "今天是 2026-11-22。"
+    assert events[-1] == {"done": True}
+
+
+def test_tool_round_trip_still_saves_only_two_messages(client, demo, monkeypatch):
+    """工具往返不能污染历史：库里仍然只有一问一答。"""
+    use_scripted_model(
+        monkeypatch,
+        tool_round("days_between", '{"start": "2026-10-15", "end": "2026-11-22"}'),
+        text("38 天。"),
+    )
+
+    stream_chat(client, demo, content="从 10-15 到今天多少天？")
+
+    assert [(r["role"], r["content"]) for r in session_rows(client, demo)] == [
+        ("user", "从 10-15 到今天多少天？"),
+        ("assistant", "38 天。"),
+    ]
+
+
+def test_idle_waiting_produces_ping_frames(client, demo, monkeypatch):
+    """等模型的时候必须发 `: ping`，且它不能打断 data 帧的解析。"""
+    monkeypatch.setattr("app.services.chat_service.HEARTBEAT_SECONDS", 0.02)
+    use_fake_model(monkeypatch, ["好", "的。"], delay=0.15)
+
+    _, _, body = stream_chat(client, demo)
+    events = parse_frames(body)
+
+    assert ": ping" in body
+    assert "".join(e.get("delta", "") for e in events) == "好的。"
+    assert events[-1] == {"done": True}

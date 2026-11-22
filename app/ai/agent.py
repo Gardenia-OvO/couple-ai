@@ -5,7 +5,7 @@
 它只是「我要调 X」，必须把执行结果作为 ToolMessage 追加回去，再问一次，
 模型才能把结果讲成话。所以一轮用户提问最多是 `MAX_TOOL_ROUNDS + 1` 次模型调用。
 
-四个决定：
+五个决定：
 
 1. **上限是硬的。** 没有上限时，模型反复调同一个工具可以永远不返回，而且
    每次都真金白银。到上限就摘掉工具再问一次，逼它用现有信息作答。
@@ -13,26 +13,38 @@
    一条文本 ToolMessage 回给模型——它读到「这个工具不存在」就能自己改。
    整个请求因为一次工具调用失败而 500，是这层最不该发生的事。
 3. **只有模型的自然语言回答往上交。** 中间那些 tool 往返留在 transcript 里，
-   不落库：用户想看的是「我们聊了什么」，不是模型的调用日志。
-4. **暂时只走非流式。** 流式下 `tool_calls` 是分片拼出来的，和工具循环叠加
-   是两个复杂度相乘；先把闭环收紧，再谈合并（见 docs/开发路线图.md）。
+   **不落库**：`messages` 表里只该有「谁说了什么」，不该有
+   `{"start": "2026-10-15"}` 这种机器话。代价是「这句话它到底算没算」没法回查，
+   所以每次执行都写一行日志（`log.info`）来补这个洞。
+4. **两条路径共用同一套工具执行。** 一次性（`run_tools`）和流式（`stream_tools`）
+   只在「怎么从模型那里拿回复」不同：一个要整条 `AIMessage`，一个要一片片
+   `AIMessageChunk`；「选哪个工具、怎么执行、结果怎么回填」是同一份代码。
+5. **流式下 `tool_calls` 是拼出来的。** 模型不会一次给完整的调用参数，会把它
+   切成几片（`tool_call_chunks`），必须用 `acc + chunk` 累积到这一轮结束，
+   才能知道它到底要调什么。所以流式里「吐出去的文字」和「攒出来的调用」
+   是同时发生的两件事，不能混。
 """
+
+import logging
 
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
 from app.ai.chat import get_model
 from app.ai.tools import TOOLS, TOOLS_BY_NAME
 
+log = logging.getLogger(__name__)
+
 # 一轮提问里最多允许几次「模型要工具 → 我们给结果」。三次足够覆盖
 # 「先查今天、再算天数、再查一次」这种最长的真实链路。
 MAX_TOOL_ROUNDS = 3
 
 
-def _text_of(message: AIMessage) -> str:
+def _text_of(message) -> str:
     """把模型回复压成纯文本。
 
     正常情况下 content 就是 str；多模态模型会给 block 列表，
     这里只挑 text 块，其余（图片、思考过程）不往上交。
+    `AIMessage` 和 `AIMessageChunk` 都适用——这正是流式能复用它的原因。
     """
     content = message.content
     if isinstance(content, str):
@@ -47,14 +59,33 @@ def _text_of(message: AIMessage) -> str:
 def _run_one(call: dict) -> str:
     """执行一个工具调用，**任何**失败都折成一句模型能读的文本。"""
     name = call.get("name")
+    args = call.get("args") or {}
     tool = TOOLS_BY_NAME.get(name)
-    if tool is None:
-        return f"没有叫 {name!r} 的工具。可用的是：{', '.join(TOOLS_BY_NAME)}"
 
-    try:
-        return str(tool.invoke(call.get("args") or {}))
-    except Exception as exc:  # noqa: BLE001 —— 故意兜到底：工具的问题不该变成 500
-        return f"工具 {name} 执行失败：{exc}"
+    if tool is None:
+        content = f"没有叫 {name!r} 的工具。可用的是：{', '.join(TOOLS_BY_NAME)}"
+    else:
+        try:
+            content = str(tool.invoke(args))
+        except Exception as exc:  # noqa: BLE001 —— 故意兜到底：工具的问题不该变成 500
+            content = f"工具 {name} 执行失败：{exc}"
+
+    # tool 往返不落库（见文件头第 3 条），所以日志是唯一能回答
+    # 「这句话它到底有没有真的去算」的地方。
+    log.info("工具 %s(%s) → %s", name, args, content[:120])
+    return content
+
+
+def _append_tool_messages(transcript: list[BaseMessage], calls: list[dict]) -> None:
+    """把一轮工具调用的结果按 id 回填进 transcript。"""
+    for call in calls:
+        transcript.append(
+            ToolMessage(
+                content=_run_one(call),
+                # id 必须回填：模型一次要多个工具时，靠它把结果和请求对上。
+                tool_call_id=call.get("id") or call.get("name", "unknown"),
+            )
+        )
 
 
 def run_tools(
@@ -86,16 +117,65 @@ def run_tools(
         if not calls:
             return _text_of(reply), transcript
 
-        for call in calls:
-            transcript.append(
-                ToolMessage(
-                    content=_run_one(call),
-                    # id 必须回填：模型一次要多个工具时，靠它把结果和请求对上。
-                    tool_call_id=call.get("id") or call.get("name", "unknown"),
-                )
-            )
+        _append_tool_messages(transcript, calls)
 
     # 额度用完还想要工具：摘掉工具再问一次，逼它拿现有信息作答。
     final = llm.invoke(transcript)
     transcript.append(final)
     return _text_of(final), transcript
+
+
+def stream_tools(
+    messages: list[BaseMessage],
+    *,
+    model=None,
+    max_rounds: int | None = None,
+):
+    """流式版：一边收模型的片、一边把文字交出去；要工具时先报一声再执行。
+
+    产出的事件（调用方据此决定发给客户端什么）：
+
+        ("delta", "文字")     模型正在说的正文，收到就转发
+        ("tool",  "today")    马上要执行某个工具
+
+    **为什么要单独报一声 tool**：工具往返期间一个字节都不发，客户端只能看到
+    连接安安静静地待着。多一帧就等于告诉它「还活着，在干活」。这也是流式
+    工具调用唯一与一次性路径不同的对外表现。
+
+    注意这里**不碰数据库**：调用方（`chat_service.stream_reply`）在主线程里
+    负责攒字和落库，这个生成器会被放进工作线程跑（见 `services/heartbeat.py`）。
+    线程与数据库会话混在一起是另一类麻烦，这里从结构上避开。
+    """
+    llm = model if model is not None else get_model()
+    bound = llm.bind_tools(TOOLS)
+    rounds = MAX_TOOL_ROUNDS if max_rounds is None else max_rounds
+
+    transcript = list(messages)
+
+    for _ in range(rounds):
+        # 这一轮的完整回复靠「片片相加」攒出来：模型分片给 tool_calls，
+        # 只有拼到底才知道它要调什么、参数是什么。
+        acc = None
+        for chunk in bound.stream(transcript):
+            acc = chunk if acc is None else acc + chunk
+            text = _text_of(chunk)
+            if text:
+                yield "delta", text
+
+        if acc is None:          # 一个字都没吐：没有可攒的，也就没有工具
+            return
+
+        transcript.append(acc)
+        calls = acc.tool_calls or []
+        if not calls:
+            return
+
+        for call in calls:
+            yield "tool", call.get("name")
+        _append_tool_messages(transcript, calls)
+
+    # 额度用完：摘掉工具，把最后的正文流完
+    for chunk in llm.stream(transcript):
+        text = _text_of(chunk)
+        if text:
+            yield "delta", text

@@ -11,6 +11,8 @@
 真模型会不会用工具，这个文件回答不了，那是 `scripts/demo_tools.py` 的事。
 """
 
+import logging
+
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 import app.ai.agent as agent
@@ -203,3 +205,91 @@ def test_tool_call_with_missing_args_does_not_crash():
 
     assert answer == "我需要两个日期。"
     assert any(isinstance(m, ToolMessage) for m in transcript)
+
+
+# ── 流式路径（stream_tools）───────────────────────────────────────────
+#
+# 流式多出两件非流式没有的事：
+#   ① 事件是 (kind, payload)，kind 决定客户端看到什么帧；
+#   ② tool_calls 是**分片拼**出来的，攒不对就会漏参数或对错 id。
+
+from app.ai.agent import stream_tools  # noqa: E402
+from tests.helpers import ScriptedChat, text, tool_round  # noqa: E402
+
+
+def test_stream_without_tools_yields_only_deltas():
+    model = ScriptedChat(text("今天", "是 11-22"))
+
+    events = list(stream_tools(messages(), model=model))
+
+    assert events == [("delta", "今天"), ("delta", "是 11-22")]
+    assert len(model.calls) == 1, "没工具就该只问一次"
+
+
+def test_stream_announces_the_tool_before_running_it():
+    model = ScriptedChat(
+        tool_round("days_between", '{"start": "2026-10-15", "end": "2026-11-22"}'),
+        text("38 天。"),
+    )
+
+    events = list(stream_tools(messages(), model=model))
+
+    assert events[0] == ("tool", "days_between")
+    assert events[1:] == [("delta", "38 天。")]
+
+
+def test_split_tool_arguments_are_reassembled():
+    """参数被切成两片：拼不对就会报「缺参数」，或者算错。
+
+    这是流式工具调用最真实、也最容易写错的一段——用整条 AIMessage 测
+    永远看不见它。
+    """
+    model = ScriptedChat(
+        tool_round("add_days", '{"start": "2026-11-22", "days": 100}', split=7),
+        text("好。"),
+    )
+
+    list(stream_tools(messages(), model=model))
+
+    tool_message = next(m for m in model.calls[1] if isinstance(m, ToolMessage))
+    assert tool_message.content == "2027-03-02（星期二）"
+
+
+def test_text_before_a_tool_call_is_not_recalled():
+    """模型先说半句再要工具：已经发出去的字不能收回，顺序也不能变。"""
+    model = ScriptedChat(
+        text("我先算一下。") + tool_round("today"),
+        text("今天是 11-22。"),
+    )
+
+    events = list(stream_tools(messages(), model=model))
+
+    assert events == [
+        ("delta", "我先算一下。"),
+        ("tool", "today"),
+        ("delta", "今天是 11-22。"),
+    ]
+
+
+def test_stream_exhausted_rounds_finish_without_tools():
+    model = ScriptedChat(tool_round("today"), text("就到这儿。"))
+
+    events = list(stream_tools(messages(), model=model, max_rounds=1))
+
+    assert events[-1] == ("delta", "就到这儿。")
+    assert len(model.calls) == 2
+
+
+def test_tool_calls_are_logged(caplog):
+    """工具往返不落库，日志就是唯一的痕迹。
+
+    没有这条，「模型到底有没有真的去算」在事后无法回答——数据库里只有
+    最后那句话，和它自己算出来的一模一样。
+    """
+    model = FakeModel(asks_for(tool_call("today")), AIMessage(content="好。"))
+
+    with caplog.at_level(logging.INFO, logger="app.ai.agent"):
+        agent.run_tools(messages(), model=model)
+
+    assert "工具 today" in caplog.text
+    assert "2026-" in caplog.text, "日志里要有工具的实际输出，不能只有名字"

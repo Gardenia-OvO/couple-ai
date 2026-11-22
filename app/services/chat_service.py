@@ -1,8 +1,9 @@
 from langchain_core.messages import (AIMessage, BaseMessage, HumanMessage, SystemMessage)
 
 from app.models import Conversation, Message, utcnow
-from app.ai.agent import run_tools
-from app.ai.chat import system_prompt, stream_answer
+from app.ai.agent import run_tools, stream_tools
+from app.ai.chat import system_prompt
+from app.services.heartbeat import HEARTBEAT_SECONDS, with_heartbeat
 from app.services.memory_service import retrieve_memories
 from app.services.space_service import list_messages, require_membership, get_or_create_conversation
 
@@ -128,17 +129,37 @@ def prepare_turn(
 
 
 def stream_reply(
-    session, *, conversation, content: str, history: list[BaseMessage], stream_factory=None
+    session,
+    *,
+    conversation,
+    content: str,
+    history: list[BaseMessage],
+    model=None,
+    heartbeat_seconds: float | None = None,
 ):
     """边吐边攒：一片一片给出去，全部成功之后才写库。
+
+    产出的事件（路由层据此拼帧）：
+
+        ("delta", "文字")   模型正在说的话
+        ("tool",  "today")  正要执行某个工具
+        ("ping",  None)     心跳：这段时间没有别的东西可发
 
     失败时生成器就地中断，save_reply 一行都没执行，所以数据库里不会留下
     半句 AI 回复。已经吐到客户端的那半句，只能由客户端自己丢弃
     —— 这正是要发 error 事件的原因。
+
+    **心跳必须包在模型流上**，而不是包在整条流上：真正会长时间没字节的，
+    是第一片到来之前那段推理时间。路由层拿到的已经是「攒好节奏」的事件，
+    在那里发心跳就发晚了。
     """
     parts: list[str] = []
-    for piece in stream_answer(content, history, stream_factory=stream_factory):
-        parts.append(piece)
-        yield piece
+    events = stream_tools([*history, HumanMessage(content=content)], model=model)
+    interval = HEARTBEAT_SECONDS if heartbeat_seconds is None else heartbeat_seconds
+
+    for kind, payload in with_heartbeat(events, interval_seconds=interval):
+        if kind == "delta":
+            parts.append(payload)
+        yield kind, payload
 
     save_reply(session, conversation=conversation, user_content=content, answer="".join(parts))
