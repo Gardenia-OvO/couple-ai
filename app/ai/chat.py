@@ -23,8 +23,21 @@ API_HOST = "api.deepseek.com"
 # .env 按脚本位置定位，不依赖当前工作目录
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
-# 必须在创建 ChatOpenAI 之前设置：httpx 只在构造客户端时读一次代理配置
-_no_proxy = {h.strip() for h in os.environ.get("NO_PROXY", "").split(",") if h.strip()}
+# 必须在创建 ChatOpenAI 之前设置：httpx 只在构造客户端时读一次代理配置。
+#
+# 这里除了「把 DeepSeek 排除在代理外」，还要**丢掉方括号形式的主机名**（`[::1]`）：
+# 本机 NO_PROXY 里恰好有它，而 httpx 建客户端时会把 NO_PROXY 的每一段解析成
+# URLPattern，`[::1]` 会被切成「端口 = ':1]'」，直接抛
+# `InvalidURL: Invalid port: ':1]'` —— 报错发生在建客户端那一步，和模型无关。
+#
+# 以前的办法是跑任何联网脚本都加 `env -u NO_PROXY -u no_proxy`。那条命令
+# 只对「记得加的人」有效，而 uvicorn 起来的服务没人会记得加 —— 于是线上表现
+# 成「聊天一调用就断流」。所以改成在代码里清掉：IPv6 回环本来也不需要走代理例外。
+_no_proxy = {
+    host.strip()
+    for host in os.environ.get("NO_PROXY", "").split(",")
+    if host.strip() and "[" not in host and "]" not in host
+}
 os.environ["NO_PROXY"] = os.environ["no_proxy"] = ",".join(sorted(_no_proxy | {API_HOST}))
 
 _model: ChatOpenAI | None = None
