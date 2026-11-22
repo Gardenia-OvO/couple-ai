@@ -4,12 +4,16 @@
 // AI 的消息没有发送者、旧数据没有发送者、花名册可能还没加载完。
 // 混在 App.vue 里就只能靠肉眼看界面，测不了。
 
-/** 把 user_id 翻成人能读的名字：我 / username / Ta（查不到时） */
+/** 把 user_id 翻成人能读的名字：我 / 昵称 / username / Ta（查不到时）
+ *
+ * 优先用 display_name（用户自己起的昵称），没有才退回 username——
+ * 改名之后气泡上的称呼要跟着变，而不是还挂着登录名。
+ */
 export function nameOf(userId, meId, members = []) {
   if (userId == null) return "";
   if (meId != null && userId === meId) return "我";
   const member = members.find((one) => one.user_id === userId);
-  return member?.username || "Ta";
+  return member?.display_name || member?.username || "Ta";
 }
 
 /**

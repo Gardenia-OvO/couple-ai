@@ -1,14 +1,17 @@
-<!-- 移动端：登录 / 注册 → 建或加入空间 → 聊天（流式）→ 记忆管理。 -->
+<!-- 移动端：登录 / 注册 → 建或加入空间 → 聊天（流式）→ 记忆 → 个人资料 / 空间资料。 -->
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { api, getApiBase, setApiBase, streamChat } from "./api.js";
 import { renderMarkdown } from "./markdown.js";
-import { isMine, senderLabel } from "./labels.js";
+import { isMine, senderLabel, shortDate } from "./labels.js";
 import MemoryView from "./MemoryView.vue";
+import ProfileView from "./ProfileView.vue";
+import SpaceProfileView from "./SpaceProfileView.vue";
 
 const token = ref(localStorage.getItem("token") || "");
 const username = ref(localStorage.getItem("username") || "");
 const password = ref("");
+const registerPhone = ref("");       // 注册时可选绑定手机号（测试期允许留空）
 
 // 登录和注册是**两件事**，各有一个按钮：以前合成一个「进入」，
 // 结果谁也不知道自己是在注册还是在登录。
@@ -34,17 +37,14 @@ function usernameIsInvalid(value) {
 }
 
 const space = ref(null);
-const spaces = ref([]);              // 我加入的所有空间，多于一个时界面给个下拉切换
+const spaces = ref([]);              // 我加入的所有空间；加入/切换/退出都在个人资料页
 const spaceName = ref("");
-const joinCode = ref("");            // 「还没有空间」那一步的邀请码输入
-const registerInviteCode = ref("");  // 注册表单里的可选项：填了就直接进对方空间
-const otherInviteCode = ref("");     // 已经在空间里时，再加入/切换到另一个空间
-const joinError = ref("");           // 加入空间失败只提示在这一小块，不污染对话区
 const copied = ref(false);
 
-// 这一页有两个「页面」：聊天和记忆。不是路由（单页应用里两行 v-if 就够），
-// 状态也不共享——记忆页自己拉数据、自己管错误。
+// 单页应用里的四个页面：聊天、记忆、个人资料、空间资料。
+// 会话历史在侧边栏，不再用页面顶部的下拉框。
 const page = ref("chat");
+const sidebarOpen = ref(false);
 
 // 我是谁。消息里带的是 user_id，界面上要显示「我 / Ta」就得把它翻过来。
 const me = ref(null);
@@ -66,6 +66,14 @@ const scroller = ref(null);
 
 const tailLength = computed(() => messages.value.at(-1)?.content.length ?? 0);
 
+const meName = computed(() => me.value?.display_name || me.value?.username || "");
+const meInitial = computed(() => (meName.value || "?").slice(0, 1));
+
+// 情侣空间固定两个人。满了就隐藏邀请码、禁止再加入别的空间。
+const MAX_SPACE_MEMBERS = 2;
+const spaceFull = computed(() => members.value.length >= MAX_SPACE_MEMBERS);
+const memberCountLabel = computed(() => `${members.value.length}/${MAX_SPACE_MEMBERS}`);
+
 // 打包成 App 后页面在 http://localhost，必须告诉它后端在哪
 const isPackaged = typeof window !== "undefined" && !!window.Capacitor;
 const serverLabel = ref(getApiBase() || location.origin);
@@ -80,7 +88,6 @@ function editServer() {
 function switchMode(next) {
   mode.value = next;
   error.value = "";
-  joinError.value = "";
   password.value = "";
 }
 
@@ -110,31 +117,17 @@ async function submitAuth() {
   try {
     const isRegister = mode.value === "register";
     if (isRegister) {
-      await api.register(username.value.trim(), password.value);
+      await api.register(username.value.trim(), password.value, registerPhone.value);
     }
     token.value = await api.login(username.value.trim(), password.value);
     localStorage.setItem("username", username.value.trim());
     password.value = "";
-
-    let joined = null;
-    if (isRegister && registerInviteCode.value.trim()) {
-      // 邀请码填错不该把刚注册好的账号也一起否掉：账号已经建好、token 也有了，
-      // 这里只把用户带到「还没有空间」那一步，让他重填或直接建一个。
-      try {
-        joined = await api.joinSpace(registerInviteCode.value.trim());
-      } catch (e) {
-        joinCode.value = registerInviteCode.value.trim();
-        registerInviteCode.value = "";
-        error.value = describeInviteError(e, "注册成功，但");
-        return;
-      }
-      registerInviteCode.value = "";
-    }
+    registerPhone.value = "";
 
     await refreshSpaces();
     await refreshMe();
-    space.value = joined ?? spaces.value[0] ?? null;
-    await loadHistory();
+    // 注册/登录后只负责进当前空间；「加入别人的空间」在个人资料页里做。
+    await enterSpace(spaces.value[0] ?? null);
   } catch (e) {
     error.value = describeAuthError(e);
   } finally {
@@ -143,6 +136,8 @@ async function submitAuth() {
 }
 
 function describeAuthError(e) {
+  if (e.code === "PhoneAlreadyBound") return "这个手机号已经绑定过其他账号";
+  if (e.code === "InvalidPhone") return "手机号格式不对：11 位、1 开头";
   if (e.code === "UsernameAlreadyExist" || e.status === 409) return "该用户名已被使用";
   if (e.code === "InvalidUsername") return USERNAME_RULE;
   if (e.code === "InvalidPassword") return PASSWORD_RULE;
@@ -150,54 +145,15 @@ function describeAuthError(e) {
   return e.message || "请求失败，检查一下服务器地址";
 }
 
-function describeInviteError(e, prefix = "") {
-  const reason = e.code === "InvalidInviteCode" ? "邀请码不对，或者已经被换掉了" : e.message;
-  return prefix + reason;
-}
-
 async function createSpace() {
   error.value = "";
   busy.value = true;
   try {
-    space.value = await api.createSpace(spaceName.value.trim() || "我们的空间");
+    const created = await api.createSpace(spaceName.value.trim() || "我们的空间");
     await refreshSpaces();
-    await loadHistory();
+    await enterSpace(created);
   } catch (e) {
     error.value = e.message;
-  } finally {
-    busy.value = false;
-  }
-}
-
-async function joinSpace() {
-  error.value = "";
-  busy.value = true;
-  try {
-    space.value = await api.joinSpace(joinCode.value.trim());
-    joinCode.value = "";
-    await refreshSpaces();
-    await loadHistory();
-  } catch (e) {
-    error.value = describeInviteError(e);
-  } finally {
-    busy.value = false;
-  }
-}
-
-// 已经在某个空间里时，加入/切换到另一个空间（比如先自己建了一个，后来拿到对方的码）
-async function joinOtherSpace() {
-  const code = otherInviteCode.value.trim();
-  if (!code || busy.value) return;
-  error.value = "";
-  joinError.value = "";
-  busy.value = true;
-  try {
-    space.value = await api.joinSpace(code);
-    otherInviteCode.value = "";
-    await refreshSpaces();
-    await loadHistory();
-  } catch (e) {
-    joinError.value = describeInviteError(e);
   } finally {
     busy.value = false;
   }
@@ -207,9 +163,43 @@ async function switchSpace(spaceId) {
   const next = spaces.value.find((one) => one.id === Number(spaceId));
   if (!next || next.id === space.value?.id) return;
   error.value = "";
-  joinError.value = "";
-  space.value = next;
-  await loadHistory();
+  try {
+    await enterSpace(next);
+  } catch (e) {
+    error.value = e.message;
+  }
+}
+
+/** 个人资料页加入成功：刷新空间列表，直接进入新空间 */
+async function onJoinedSpace(joined) {
+  try {
+    await refreshSpaces();
+    await enterSpace(joined);
+  } catch (e) {
+    error.value = e.message;
+  }
+}
+
+/** 个人资料页切换空间：留在资料页，不跳到聊天 */
+async function onSwitchSpace(spaceId) {
+  await switchSpace(spaceId);
+  page.value = "profile";
+}
+
+/**
+ * 空间资料页退出成功。
+ *
+ * 退出后优先进入另一个空间；一个都没有就把用户留在个人资料页——
+ * 那里有「加入 Ta 的空间」，正好是下一步该做的事。
+ */
+async function onLeftSpace() {
+  try {
+    await refreshSpaces();
+    await enterSpace(spaces.value[0] ?? null);
+    page.value = "profile";
+  } catch (e) {
+    error.value = e.message;
+  }
 }
 
 async function copyInvite() {
@@ -239,72 +229,151 @@ function whoOf(message) {
 }
 
 /**
- * 载入当前空间的会话列表和最近一页消息。
+ * 只拉「空间级」的两份数据：会话列表和花名册。不动当前选中的会话。
  *
- * 会话是**空间级**的：两个人聊的是同一个会话。所以这里不按人过滤，
- * 只是把「当前选中的会话」在列表里找回来——找不到（比如刚切了空间）
- * 就退回到最近活跃的那个。
+ * 以前这里顺手把最近一个会话的消息也读了；现在「进应用默认新会话」，
+ * 读旧消息反而会把用户刚打开的新对话顶掉。
  */
-async function loadHistory() {
+async function loadSpaceContext() {
   if (!space.value) {
-    messages.value = [];
     conversations.value = [];
     members.value = [];
-    conversationId.value = null;
-    hasMore.value = false;
     return;
   }
-
   // 花名册要每次都拉：两个人可能刚加进来，也可能有一个被移出
   [conversations.value, members.value] = await Promise.all([
     api.conversations(space.value.id),
     api.members(space.value.id),
   ]);
+}
 
-  if (!conversations.value.length) {
+/** 发完一轮只刷新侧边栏的会话列表（标题和排序都变了），不动消息 */
+async function refreshConversations() {
+  if (!space.value) return;
+  conversations.value = await api.conversations(space.value.id);
+}
+
+/** 进入某个空间：拉列表和成员，然后**开一个新的空会话** */
+async function enterSpace(next) {
+  space.value = next;
+  if (!next) {
+    conversations.value = [];
+    members.value = [];
     conversationId.value = null;
     messages.value = [];
     hasMore.value = false;
+    page.value = "chat";
     return;
   }
+  await loadSpaceContext();
+  beginNewConversation();
+}
 
-  const kept = conversations.value.find((one) => one.id === conversationId.value);
-  conversationId.value = kept?.id ?? conversations.value[0].id;
-
-  const firstPage = await api.messages(conversationId.value, 50, 0);
-  messages.value = firstPage.items.map(toBubble);
-  hasMore.value = firstPage.has_more;
+/**
+ * 「＋ 新对话」/ 每次进入应用：开一个**还没落库**的空会话。
+ *
+ * 不立刻 POST 建会话的理由：用户只是打开 App 看了一眼、没说话，
+ * 历史列表里不该多出一条空记录。等第一句话发出去时再建（ensureConversation）。
+ */
+function beginNewConversation() {
+  if (!space.value) return;
+  conversationId.value = null;
+  messages.value = [];
+  hasMore.value = false;
+  input.value = "";
+  tool.value = "";
+  pings.value = 0;
+  error.value = "";
+  page.value = "chat";
+  sidebarOpen.value = false;
 }
 
 /** 切到另一个会话：只换这一块，不动空间和花名册 */
 async function openConversation(id) {
   const next = Number(id);
-  if (!next || next === conversationId.value) return;
+  if (!next || !space.value || busy.value) return;
   error.value = "";
   conversationId.value = next;
   messages.value = [];
   hasMore.value = false;
-  const firstPage = await api.messages(next, 50, 0);
-  messages.value = firstPage.items.map(toBubble);
-  hasMore.value = firstPage.has_more;
-}
-
-/** 「＋ 新对话」：建一个空会话，标题等第一句话补 */
-async function newConversation() {
-  if (!space.value || busy.value) return;
-  error.value = "";
-  busy.value = true;
+  page.value = "chat";
+  sidebarOpen.value = false;
   try {
-    const created = await api.createConversation(space.value.id);
-    conversations.value = [created, ...conversations.value];
-    conversationId.value = created.id;
-    messages.value = [];
-    hasMore.value = false;
+    const firstPage = await api.messages(next, 50, 0);
+    messages.value = firstPage.items.map(toBubble);
+    hasMore.value = firstPage.has_more;
   } catch (e) {
     error.value = e.message;
-  } finally {
-    busy.value = false;
   }
+}
+
+/**
+ * 发第一句话之前把「空会话」变成真会话。
+ *
+ * 必须显式带上 conversation_id 去开流：不带的话后端会按「最近活跃」找，
+ * 而用户刚打开 App 想要的是一个全新的会话，不是上次那个。
+ */
+async function ensureConversation() {
+  if (conversationId.value) return conversationId.value;
+  const created = await api.createConversation(space.value.id);
+  // 不把它插进 conversations：这条会话现在还没有任何消息，侧边栏历史里
+  // 不该出现一条空条目。等第一轮成功落库后 refreshConversations() 会把它带回来；
+  // 如果这一轮失败，它就永远不出现（后端也过滤「没有消息的会话」）。
+  conversationId.value = created.id;
+  return created.id;
+}
+
+/** 打开某个页面（侧边栏导航用）。空间资料和记忆要拿最新的共享数据。 */
+async function openPage(next) {
+  sidebarOpen.value = false;
+  error.value = "";
+  if (next === "profile") {
+    try {
+      await refreshMe();
+    } catch (e) {
+      error.value = e.message;
+    }
+  }
+  if (next === "space" && space.value) {
+    try {
+      const profile = await api.spaceProfile(space.value.id);
+      await loadSpaceContext();
+      space.value = profile;
+      spaces.value = spaces.value.map((one) => (one.id === profile.id ? profile : one));
+    } catch (e) {
+      error.value = e.message;
+    }
+  }
+  page.value = next;
+}
+
+/**
+ * 资料页左上角的「返回」：回到聊天/当前空间。
+ * 没有空间时聊天页会显示「建空间」引导，正是该回去的地方。
+ */
+function goBack() {
+  page.value = "chat";
+}
+
+function onProfileUpdated(updated) {
+  me.value = updated;
+  // 花名册里也有一份自己的公开资料，空间资料页要立刻看到新昵称/头像
+  members.value = members.value.map((one) =>
+    one.user_id === updated.id
+      ? {
+          ...one,
+          display_name: updated.display_name,
+          avatar: updated.avatar,
+          birthday: updated.birthday,
+          hobbies: updated.hobbies,
+        }
+      : one,
+  );
+}
+
+function onSpaceUpdated(updated) {
+  space.value = { ...space.value, ...updated };
+  spaces.value = spaces.value.map((one) => (one.id === updated.id ? space.value : one));
 }
 
 /**
@@ -338,6 +407,17 @@ async function send() {
   pings.value = 0;
   busy.value = true;
 
+  // 新会话先落一条会话记录，再开流。失败就不放气泡：
+  // 没建成会话却先把「我说的」画上去，用户会以为消息发出去了。
+  let target = null;
+  try {
+    target = await ensureConversation();
+  } catch (e) {
+    error.value = e.message || "没能创建会话，检查一下网络";
+    busy.value = false;
+    return;
+  }
+
   messages.value.push({
     role: "user",
     content: question,
@@ -365,10 +445,16 @@ async function send() {
       },
       // 点名会话：不传的话后端会「接着最近那个聊」，
       // 用户切到旧会话之后发消息就会莫名其妙写进另一个
-      conversationId.value,
+      target,
     );
     messages.value[index].streaming = false;
-    await loadHistory();
+    // 只刷侧边栏：标题会被第一句话替换，排序也会变。
+    // 不再整页重拉消息——流式已经把它们显示对了，重拉只会让画面闪一下。
+    try {
+      await refreshConversations();
+    } catch {
+      // 侧边栏晚一拍更新不影响这轮对话
+    }
   } catch (e) {
     messages.value[index].streaming = false;
 
@@ -402,7 +488,7 @@ async function recoverTurn(question) {
     await new Promise((resolve) => setTimeout(resolve, 1500));
     if (!conversationId.value) return;
     try {
-      await loadHistory();
+      await openConversation(conversationId.value);
       const answered = messages.value.some(
         (message, position) =>
           message.role === "user" &&
@@ -410,6 +496,12 @@ async function recoverTurn(question) {
           messages.value[position + 1]?.role === "assistant",
       );
       if (answered) {
+        // 这一轮是后台补写的：侧边栏列表要重新拉一次，才会出现这条新会话
+        try {
+          await refreshConversations();
+        } catch {
+          // 列表晚一拍不影响消息已经找回来
+        }
         error.value = "";
         return;
       }
@@ -417,7 +509,7 @@ async function recoverTurn(question) {
       // 还没网：继续等下一轮
     }
   }
-  error.value = "还没取回这一轮。后台可能已经保存了，退回会话列表再进来看看。";
+  error.value = "还没取回这一轮。后台可能已经保存了，从左侧历史里再进来看看。";
 }
 
 async function signOut() {
@@ -433,10 +525,9 @@ async function signOut() {
   conversationId.value = null;
   hasMore.value = false;
   page.value = "chat";
+  sidebarOpen.value = false;
   messages.value = [];
-  joinCode.value = "";
-  otherInviteCode.value = "";
-  joinError.value = "";
+  registerPhone.value = "";
 }
 
 function scrollToBottom() {
@@ -448,7 +539,7 @@ function scrollToBottom() {
 
 watch([() => messages.value.length, tailLength], scrollToBottom);
 
-// 从记忆页切回来时把对话滚到底：不然看到的是很久以前的第一句，
+// 从记忆/资料页切回来时把对话滚到底：不然看到的是很久以前的第一句，
 // 而用户刚离开的地方其实是最新的一句
 watch(page, (next) => {
   if (next === "chat") scrollToBottom();
@@ -459,8 +550,9 @@ onMounted(async () => {
   try {
     await refreshSpaces();
     await refreshMe();
-    space.value = spaces.value[0] ?? null;
-    await loadHistory();
+    // 「每次进入应用默认打开新会话」：这里只选空间、拉历史列表，
+    // **不自动打开最近一个会话**。历史在侧边栏，点哪条才进哪条。
+    await enterSpace(spaces.value[0] ?? null);
   } catch {
     signOut();
   }
@@ -470,18 +562,74 @@ onMounted(async () => {
 <template>
   <main>
     <header>
-      <div class="brand">
-        <img src="/apple-touch-icon.png" alt="" />
-        <span>Couple AI</span>
+      <div class="head-left">
+        <button v-if="token" class="menu" aria-label="打开侧边栏" @click="sidebarOpen = true">☰</button>
+        <div class="brand">
+          <img src="/apple-touch-icon.png" alt="" />
+          <span>Couple AI</span>
+        </div>
       </div>
-      <button v-if="token" class="ghost" @click="signOut">退出</button>
+      <button v-if="token" class="avatar-btn" aria-label="个人资料" @click="openPage('profile')">
+        <img v-if="me?.avatar" :src="me.avatar" alt="我的头像" />
+        <span v-else>{{ meInitial }}</span>
+      </button>
     </header>
 
-    <!-- 页面切换：只在「已经有空间」之后出现。登录页、建空间页没有第二个页面 -->
-    <nav v-if="token && space" class="pages">
-      <button :class="{ on: page === 'chat' }" @click="page = 'chat'">聊天</button>
-      <button :class="{ on: page === 'memory' }" @click="page = 'memory'">记忆</button>
-    </nav>
+    <template v-if="token">
+      <!-- 侧边栏：新对话 + 历史会话 + 页面导航。会话历史只在这里，不再放顶部下拉框 -->
+      <aside class="sidebar" :class="{ open: sidebarOpen }" :aria-hidden="!sidebarOpen">
+        <div class="side-head">
+          <!-- 这一块只是「当前是谁」，不是入口；个人资料从头像/导航进 -->
+          <div class="side-user">
+            <img v-if="me?.avatar" class="side-avatar" :src="me.avatar" alt="" />
+            <span v-else class="side-avatar side-avatar-fallback">{{ meInitial }}</span>
+            <span class="side-user-text">
+              <strong>{{ meName || "我" }}</strong>
+              <small>@{{ me?.username }}</small>
+            </span>
+          </div>
+          <button class="side-close" aria-label="关闭侧边栏" @click="sidebarOpen = false">×</button>
+        </div>
+
+        <button class="side-new" :disabled="!space || busy" @click="beginNewConversation">
+          ＋ 新对话
+        </button>
+
+        <div class="side-block">
+          <p class="side-label">历史会话</p>
+          <div class="side-convs">
+            <button
+              v-for="one in conversations"
+              :key="one.id"
+              class="conv-item"
+              :class="{ on: one.id === conversationId }"
+              :disabled="busy"
+              @click="openConversation(one.id)"
+            >
+              <span class="conv-title">{{ one.title }}</span>
+              <span class="conv-date">{{ shortDate(one.updated_at) }}</span>
+            </button>
+            <p v-if="!conversations.length" class="side-empty">还没有历史会话</p>
+          </div>
+        </div>
+
+        <nav class="side-nav">
+          <button :class="{ on: page === 'chat' }" @click="openPage('chat')">聊天</button>
+          <button :class="{ on: page === 'memory' }" :disabled="!space" @click="openPage('memory')">
+            记忆
+          </button>
+          <button :class="{ on: page === 'profile' }" @click="openPage('profile')">个人资料</button>
+          <button :class="{ on: page === 'space' }" :disabled="!space" @click="openPage('space')">
+            空间资料
+          </button>
+        </nav>
+
+        <div class="side-foot">
+          <button class="side-out" @click="signOut">退出登录</button>
+        </div>
+      </aside>
+      <div v-if="sidebarOpen" class="scrim" @click="sidebarOpen = false"></div>
+    </template>
 
     <!-- ① 登录 / 注册：两个标签页，各一个按钮 -->
     <section v-if="!token" class="centered">
@@ -492,18 +640,22 @@ onMounted(async () => {
         </div>
 
         <label>
-          <span>用户名</span>
+          <span>用户名 <em class="req">必填</em></span>
           <input v-model="username" autocomplete="username" />
         </label>
         <label>
-          <span>密码</span>
+          <span>密码 <em class="req">必填</em></span>
           <input v-model="password" type="password" autocomplete="current-password" />
         </label>
         <label v-if="mode === 'register'">
-          <span>邀请码（可选）</span>
-          <input v-model="registerInviteCode" autocomplete="off" />
+          <span>手机号 <em class="opt">可选 · 正式环境与用户名绑定</em></span>
+          <input
+            v-model="registerPhone"
+            inputmode="tel"
+            autocomplete="tel"
+            placeholder="测试期可以不填"
+          />
         </label>
-
         <button class="primary" :disabled="busy || !username || !password" @click="submitAuth">
           {{ busy ? "请稍候…" : mode === "login" ? "登录" : "注册并登录" }}
         </button>
@@ -513,7 +665,7 @@ onMounted(async () => {
           {{
             mode === "login"
               ? "还没有账号？点上面的「注册」。"
-              : "注册成功后会自动登录；填了邀请码就直接进入对方的空间。"
+              : "注册成功后会自动登录，并打开一个新会话。加入 Ta 的空间在「个人资料」里。"
           }}
         </p>
         <button v-if="isPackaged" class="ghost small" @click="editServer">
@@ -522,7 +674,21 @@ onMounted(async () => {
       </div>
     </section>
 
-    <!-- ② 还没有空间 -->
+    <!-- ② 个人资料没有空间也能看 -->
+    <ProfileView
+      v-else-if="page === 'profile'"
+      :me="me"
+      :space="space"
+      :spaces="spaces"
+      :members="members"
+      @updated="onProfileUpdated"
+      @back="goBack"
+      @joined-space="onJoinedSpace"
+      @switch-space="onSwitchSpace"
+      @open-space="openPage('space')"
+    />
+
+    <!-- ③ 还没有空间 -->
     <section v-else-if="!space" class="centered">
       <div class="auth">
         <p class="hint">还没有情侣空间。两个人要看到彼此的话，必须待在同一个空间里。</p>
@@ -535,71 +701,26 @@ onMounted(async () => {
 
         <div class="divider"><span>或者</span></div>
 
-        <label>
-          <span>填对方给的邀请码</span>
-          <input v-model="joinCode" placeholder="8 位，比如 AB3K9P2M" />
-        </label>
-        <button class="primary line join-space" :disabled="busy || !joinCode.trim()" @click="joinSpace">
-          加入 Ta 的空间
+        <p class="hint">
+          已经有对方的邀请码？去「个人资料」里加入。一个空间只坐两个人，
+          满了就先在「空间资料」退出当前空间。
+        </p>
+        <button class="primary line" :disabled="busy" @click="openPage('profile')">
+          去个人资料加入 Ta 的空间
         </button>
 
         <p v-if="error" class="error">{{ error }}</p>
       </div>
     </section>
 
-    <!-- ③ 有空间：邀请码 + 会话 + 对话 -->
+    <!-- ④ 聊天：默认是一个新会话，历史在左侧抽屉 -->
     <section v-else-if="page === 'chat'" class="chat">
-      <button class="invite" @click="copyInvite">
+      <!-- 空间已经满员（2/2）时邀请码没有意义，不在会话窗口里露出来 -->
+      <button v-if="!spaceFull" class="invite" @click="copyInvite">
         <span class="invite-name">{{ space.spacename }}</span>
         <span class="invite-code">{{ space.invite_code }}</span>
         <span class="invite-hint">{{ copied ? "已复制 ✓" : "轻触复制邀请码" }}</span>
       </button>
-
-      <!-- 会话列表：同一个空间可以按话题分开聊，两个人共用同一份列表 -->
-      <div class="conv-bar">
-        <select
-          v-if="conversations.length"
-          :value="conversationId"
-          :disabled="busy"
-          @change="openConversation($event.target.value)"
-        >
-          <option v-for="one in conversations" :key="one.id" :value="one.id">
-            {{ one.title }}
-          </option>
-        </select>
-        <span v-else class="hint">还没有会话</span>
-        <button class="new-conv" :disabled="busy" @click="newConversation">＋ 新对话</button>
-      </div>
-
-      <!-- 自己已经有空间，也可以填别人的码加进去；多于一个空间时这里还能切换 -->
-      <details class="join-other">
-        <summary>加入 / 切换空间</summary>
-        <div class="join-body">
-          <label v-if="spaces.length > 1" class="join-pick">
-            <span>我的空间</span>
-            <select
-              :value="space.id"
-              :disabled="busy"
-              @change="switchSpace($event.target.value)"
-            >
-              <option v-for="one in spaces" :key="one.id" :value="one.id">{{ one.spacename }}</option>
-            </select>
-          </label>
-          <div class="join-row">
-            <input
-              v-model="otherInviteCode"
-              autocomplete="off"
-              placeholder="填写对方的邀请码"
-              :disabled="busy"
-              @keyup.enter="joinOtherSpace"
-            />
-            <button class="send" :disabled="busy || !otherInviteCode.trim()" @click="joinOtherSpace">
-              {{ busy ? "…" : "加入" }}
-            </button>
-          </div>
-          <p v-if="joinError" class="error">{{ joinError }}</p>
-        </div>
-      </details>
 
       <div ref="scroller" class="thread">
         <button
@@ -612,7 +733,7 @@ onMounted(async () => {
         </button>
 
         <p v-if="!messages.length" class="hint center">
-          问点什么吧，比如「今天几号」。记忆里记下的忌口、纪念日会一起给模型看。
+          这是一个新会话。问点什么吧，比如「今天几号」；以前的对话在左侧「历史」里。
         </p>
 
         <div
@@ -634,6 +755,7 @@ onMounted(async () => {
             v-html="renderMarkdown(message.content)"
           ></div>
           <template v-else>{{ message.content }}</template>
+
           <span v-if="message.streaming" class="caret">|</span>
         </div>
       </div>
@@ -650,8 +772,19 @@ onMounted(async () => {
       </div>
     </section>
 
-    <!-- ④ 记忆页：这个空间记住了什么。只看当前空间，不串台 -->
-    <MemoryView v-else :space="space" :me="me" :members="members" />
+    <!-- ⑤ 记忆页：这个空间记住了什么。只看当前空间，不串台 -->
+    <MemoryView v-else-if="page === 'memory'" :space="space" :me="me" :members="members" />
+
+    <!-- ⑥ 空间资料：情侣双方共享的同一份 -->
+    <SpaceProfileView
+      v-else-if="page === 'space'"
+      :space="space"
+      :members="members"
+      :me="me"
+      @updated-space="onSpaceUpdated"
+      @left-space="onLeftSpace"
+      @back="goBack"
+    />
   </main>
 </template>
 
@@ -697,9 +830,166 @@ header {
   padding-bottom: 14px;
   border-bottom: 1px solid var(--line);
 }
-.brand { display: flex; align-items: center; gap: 9px; }
+.head-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.menu {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  margin-left: -6px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 19px;
+  line-height: 1;
+}
+.menu:active { background: #f1f3f6; }
+.avatar-btn {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink);
+  overflow: hidden;
+}
+.avatar-btn img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.avatar-btn span {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  color: #fff;
+  font-size: 14px;
+  background: var(--gradient);
+}
+.brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .brand img { width: 24px; height: 24px; border-radius: 7px; }
 .brand span { font-size: 15px; font-weight: 500; letter-spacing: .14em; text-transform: uppercase; }
+
+/* ── 侧边栏：新对话 + 历史会话 + 页面导航 ─────────────────── */
+.sidebar {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 40;
+  width: min(302px, 86vw);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: calc(var(--safe-top) + 16px) 16px calc(var(--safe-bottom) + 14px);
+  background: var(--bg);
+  border-right: 1px solid var(--line);
+  box-shadow: 0 0 40px rgba(21, 23, 26, .08);
+  transform: translateX(-102%);
+  transition: transform .22s ease;
+}
+.sidebar.open { transform: translateX(0); }
+.side-head { display: flex; align-items: center; gap: 6px; }
+.side-user {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  border: none;
+  background: none;
+  text-align: left;
+}
+.side-avatar {
+  flex: none;
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+  object-fit: cover;
+  background: #f1f3f6;
+}
+.side-avatar-fallback {
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 17px;
+  background: var(--gradient);
+}
+.side-user-text { min-width: 0; display: flex; flex-direction: column; line-height: 1.35; }
+.side-user-text strong { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-user-text small { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-close {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 9px;
+  background: none;
+  color: var(--muted);
+  font-size: 21px;
+  line-height: 1;
+}
+.side-new {
+  flex: none;
+  padding: 11px 14px;
+  border: none;
+  border-radius: 12px;
+  background: var(--gradient);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: .04em;
+  text-align: left;
+}
+.side-new:disabled { opacity: .35; }
+.side-block { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.side-label {
+  margin: 0;
+  padding: 0 2px;
+  font-size: 10px;
+  letter-spacing: .14em;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+.side-convs { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.conv-item {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 8px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+}
+.conv-item.on { background: #f1f3f6; }
+.conv-item:disabled { opacity: .4; }
+.conv-title { flex: 1; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conv-date { flex: none; font-size: 10px; color: var(--muted); }
+.side-empty { margin: 0; padding: 10px 8px; font-size: 12px; color: var(--muted); }
+.side-nav { flex: none; display: flex; flex-direction: column; gap: 2px; padding: 8px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.side-nav button {
+  padding: 9px 8px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: left;
+}
+.side-nav button.on { color: var(--ink); background: #f1f3f6; }
+.side-nav button:disabled { opacity: .35; }
+.side-foot { flex: none; display: flex; flex-direction: column; gap: 8px; }
+.side-out { padding: 8px 2px; border: none; background: none; color: var(--muted); font-size: 12px; text-align: left; }
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  background: rgba(21, 23, 26, .28);
+}
 
 /* 登录/建空间：垂直居中，而不是贴着顶部 */
 .centered {
@@ -735,6 +1025,17 @@ header {
 
 label { display: flex; flex-direction: column; gap: 7px; }
 label span { font-size: 12px; color: var(--muted); letter-spacing: .04em; }
+label .req,
+label .opt {
+  font-style: normal;
+  margin-left: 5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  letter-spacing: .02em;
+}
+label .req { color: #c04a5c; border: 1px solid #f0c3ca; background: #fdf3f5; }
+label .opt { color: var(--muted); border: 1px solid var(--line); }
 input {
   width: 100%;
   padding: 13px 2px;
@@ -815,90 +1116,6 @@ button:disabled { opacity: .4; }
   color: transparent;
 }
 .invite-hint { font-size: 11px; color: #b8bec7; }
-
-/* 页面切换（聊天 / 记忆）：和登录页的 tabs 同一套语言，但更小、更靠上 */
-.pages {
-  flex: none;
-  display: flex;
-  gap: 20px;
-  padding-top: 6px;
-}
-.pages button {
-  background: none;
-  border: none;
-  padding: 0 0 8px;
-  font-size: 13px;
-  letter-spacing: .08em;
-  color: var(--muted);
-  position: relative;
-}
-.pages button.on { color: var(--ink); }
-.pages button.on::after {
-  content: "";
-  position: absolute;
-  left: 0; right: 0; bottom: 0;
-  height: 2px;
-  background: var(--gradient);
-  border-radius: 2px;
-}
-
-/* 会话选择：一行，尽量不吃对话区的高度 */
-.conv-bar { flex: none; display: flex; align-items: center; gap: 8px; }
-.conv-bar select {
-  flex: 1;
-  min-width: 0;
-  padding: 6px 2px;
-  border: none;
-  border-bottom: 1px solid var(--line);
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  font-size: 13px;
-}
-.new-conv {
-  flex: none;
-  padding: 5px 10px;
-  border: 1px solid var(--line-strong);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--ink);
-  font-size: 12px;
-}
-.new-conv:disabled { opacity: .4; }
-
-/* 有空间之后再加/切换空间：默认折叠，只占一行，不抢对话区的高度 */
-.join-other {
-  flex: none;
-  padding: 0 14px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-}
-.join-other summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 0;
-  font-size: 12px;
-  color: var(--muted);
-  cursor: pointer;
-  list-style: none;
-}
-.join-other summary::-webkit-details-marker { display: none; }
-.join-other summary::after { content: "＋"; color: #b8bec7; }
-.join-other[open] summary::after { content: "－"; }
-.join-body { display: flex; flex-direction: column; gap: 12px; padding-bottom: 14px; }
-.join-row { display: flex; align-items: center; gap: 8px; }
-.join-row input { flex: 1; padding: 8px 2px; font-size: 15px; }
-.join-pick select {
-  width: 100%;
-  padding: 8px 2px;
-  border: none;
-  border-bottom: 1px solid var(--line-strong);
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  font-size: 15px;
-}
 
 .thread {
   flex: 1;

@@ -112,11 +112,16 @@ async function request(path, { method = "GET", body, auth = true, retried = fals
 }
 
 export const api = {
-  /** 注册。用户名已存在时后端回 409「该用户名已被使用」，密码不合规时回 400 */
-  async register(username, password) {
+  /** 注册。用户名已存在时后端回 409「该用户名已被使用」，密码不合规时回 400。
+   *
+   * `phone` 可选：正式环境里账号和手机号绑定；当前测试阶段允许不填。
+   */
+  async register(username, password, phone = "") {
+    const body = { username, password };
+    if (String(phone || "").trim()) body.phone = String(phone).trim();
     await request("/api/auth/register", {
       method: "POST",
-      body: { username, password },
+      body,
       auth: false,
     });
   },
@@ -165,6 +170,36 @@ export const api = {
     return request("/api/auth/me");
   },
 
+  /**
+   * 改个人资料。只传要改的字段：后端按「提交了哪些」更新，
+   * 没传的保持原样（PATCH 语义）。
+   */
+  updateProfile(changes) {
+    return request("/api/auth/me", { method: "PATCH", body: changes });
+  },
+
+  /**
+   * 改密码。成功后后端会作废所有旧 refresh token，并给当前设备发一对新的——
+   * 所以这里必须把响应用 saveSession 覆盖本地，否则下次刷新会拿着死串。
+   */
+  async changePassword(oldPassword, newPassword) {
+    const data = await request("/api/auth/password", {
+      method: "POST",
+      body: { old_password: oldPassword, new_password: newPassword },
+    });
+    saveSession(data);
+    return data;
+  },
+
+  /** 空间资料（情侣双方共享） */
+  spaceProfile(spaceId) {
+    return request(`/api/spaces/${spaceId}`);
+  },
+
+  updateSpace(spaceId, changes) {
+    return request(`/api/spaces/${spaceId}`, { method: "PATCH", body: changes });
+  },
+
   mySpaces() {
     return request("/api/spaces");
   },
@@ -179,6 +214,14 @@ export const api = {
       method: "POST",
       body: { invite_code: inviteCode },
     });
+  },
+
+  /**
+   * 退出当前空间。最后一个人退出时后端会连空间和它的数据一起删掉。
+   * 「退出后才能加入别的空间」是后端 409 把关的，这里只是按钮。
+   */
+  leaveSpace(spaceId) {
+    return request(`/api/spaces/${spaceId}/leave`, { method: "POST" });
   },
 
   /** 花名册：把消息里的 user_id 翻成 username 用的 */

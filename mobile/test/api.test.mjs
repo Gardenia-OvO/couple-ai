@@ -313,3 +313,74 @@ test("streamChat：服务端 error 帧要标成 serverSide（前端据此撤掉�
     },
   );
 });
+
+// ── 资料 / 空间资料 / 默认新会话的接口契约 ─────────────────
+
+test("register：填了手机号才带上 phone", async () => {
+  await api.register("ming", "couple2026", "13800138000");
+  assert.deepEqual(JSON.parse(last().body), {
+    username: "ming",
+    password: "couple2026",
+    phone: "13800138000",
+  });
+
+  await api.register("hong", "couple2026");
+  assert.equal("phone" in JSON.parse(last().body), false, "测试期不填手机号时不该发空串");
+});
+
+test("updateProfile：PATCH /api/auth/me，只带要改的字段", async () => {
+  await api.updateProfile({ display_name: "明明", hobbies: "摄影" });
+
+  assert.equal(last().method, "PATCH");
+  assert.equal(last().url, "/api/auth/me");
+  assert.deepEqual(JSON.parse(last().body), { display_name: "明明", hobbies: "摄影" });
+});
+
+test("spaceProfile / updateSpace：空间资料的读写路径", async () => {
+  await api.spaceProfile(7);
+  assert.equal(last().url, "/api/spaces/7");
+  assert.equal(last().method, "GET");
+
+  await api.updateSpace(7, { anniversary: "2024-03-02" });
+  assert.equal(last().url, "/api/spaces/7");
+  assert.equal(last().method, "PATCH");
+  assert.deepEqual(JSON.parse(last().body), { anniversary: "2024-03-02" });
+});
+
+test("changePassword：新的一对凭证要覆盖本地（旧 refresh 已被后端作废）", async () => {
+  store.set("token", "old-access");
+  store.set("refreshToken", "old-refresh");
+
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), method: init.method, body: init.body });
+    return reply({ token: "new-access", refresh_token: "new-refresh" });
+  };
+
+  await api.changePassword("couple2026", "Newpass2026");
+
+  assert.equal(last().url, "/api/auth/password");
+  assert.equal(last().method, "POST");
+  assert.deepEqual(JSON.parse(last().body), {
+    old_password: "couple2026",
+    new_password: "Newpass2026",
+  });
+  assert.equal(localStorage.getItem("token"), "new-access");
+  assert.equal(localStorage.getItem("refreshToken"), "new-refresh");
+});
+
+test("changePassword：旧密码错时把业务错误码带出来，界面才能提示「当前密码不对」", async () => {
+  globalThis.fetch = async () =>
+    reply({ error: "InvalidCurrentPassword", detail: "当前密码不对" }, 400);
+
+  await assert.rejects(
+    () => api.changePassword("wrong", "Newpass2026"),
+    (error) => error.code === "InvalidCurrentPassword" && error.status === 400,
+  );
+});
+
+test("leaveSpace：退出当前空间走独立的 POST 路径", async () => {
+  await api.leaveSpace(7);
+
+  assert.equal(last().method, "POST");
+  assert.equal(last().url, "/api/spaces/7/leave");
+});

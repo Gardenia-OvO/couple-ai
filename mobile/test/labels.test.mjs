@@ -75,3 +75,10 @@ test("shortDate：解析不了就给空串，不显示 Invalid Date", () => {
   assert.equal(shortDate("不是时间"), "");
   assert.equal(shortDate(null), "");
 });
+
+test("nameOf：有昵称时优先显示昵称，不再显示登录名", () => {
+  const withNickname = [
+    { user_id: 2, username: "hong", display_name: "小红红", role: "partner" },
+  ];
+  assert.equal(nameOf(2, 1, withNickname), "小红红");
+});
