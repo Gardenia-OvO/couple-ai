@@ -1,8 +1,14 @@
 from langchain_core.messages import (AIMessage, BaseMessage, HumanMessage, SystemMessage)
+from queue import Queue
+from threading import Thread
 
+from sqlmodel import Session
+
+from app.db import get_engine
 from app.models import Conversation, Message, utcnow
 from app.ai.agent import run_tools, stream_tools
 from app.ai.chat import system_prompt
+from app.services.errors import ConversationNotFound
 from app.services.heartbeat import HEARTBEAT_SECONDS, with_heartbeat
 from app.services.memory_service import retrieve_memories
 from app.services.space_service import (
@@ -137,7 +143,18 @@ def send_message(session, *, user_id: int, space_id: int, content: str, conversa
 # 「这时候还来不来得及拒绝」切开：
 #
 #   prepare_turn  —— 授权 / 定位会话 / 拼历史。全是拒绝点，必须同步做完。
-#   stream_reply  —— 调模型 / 边吐边攒 / 全成功了才落库。这里再出事，只能断流。
+#   stream_reply  —— 调模型 / 边吐边攒 / 落库。这里再出事，只能断流。
+#
+# 第三刀是「断线也存」（2026-11-22 晚）：
+#
+#   ***为什么攒字和落库不能在请求线程里***：客户端一断，Starlette 会 close()
+#   这个生成器，close() 之后的代码一行都不执行——那一轮就白生成了。
+#   所以把「调模型 + 攒 + 落库」整体搬进一个后台线程，请求线程只做中转。
+#   断开只会杀掉中转，后台那一轮照样跑完、照样写库，用户回来能看到完整回答。
+
+# 队列里的结束哨兵。用 object 而不是字符串：它不可能和模型的 kind 撞名。
+_STREAM_END = object()
+
 
 def prepare_turn(
     session, *, user_id: int, space_id: int, content: str, conversation_id: int | None = None
@@ -159,8 +176,53 @@ def prepare_turn(
     return conversation, build_history(session, conversation.id, space_id, content)
 
 
+def _run_turn(
+    *,
+    engine,
+    conversation_id: int,
+    content: str,
+    history: list[BaseMessage],
+    user_id: int,
+    model,
+    interval: float,
+    out: Queue,
+) -> None:
+    """后台线程：把这一轮跑完，并且**总是**尝试落库。
+
+    自己的 Session：SQLAlchemy 的 Session 不是线程安全的，不能和请求线程
+    共用。用调用方捕获的 engine（而不是在自己线程里 get_engine()），
+    是为了测试里「本次测试的临时库」这个事实在启动前就定下来——
+    否则慢一点的线程可能拿到下一个测试的 engine。
+    """
+    with Session(engine) as session:
+        conversation = session.get(Conversation, conversation_id)
+        parts: list[str] = []
+        try:
+            if conversation is None:
+                raise ConversationNotFound(f"会话 {conversation_id} 不存在")
+
+            events = stream_tools([*history, HumanMessage(content=content)], model=model)
+            for kind, payload in with_heartbeat(events, interval_seconds=interval):
+                if kind == "delta":
+                    parts.append(payload)
+                out.put((kind, payload))
+
+            save_reply(
+                session,
+                conversation=conversation,
+                user_content=content,
+                answer="".join(parts),
+                user_id=user_id,
+            )
+        except Exception as exc:  # noqa: BLE001 —— 交给消费方抛出，路由据此发 error 帧
+            out.put(("error", exc))
+        finally:
+            # 放在落库之后：消费方看到它就知道「这一轮已经写完了」，
+            # 不需要额外的 join，也不会有「done 发了但库还没写」的窗口。
+            out.put((_STREAM_END, None))
+
+
 def stream_reply(
-    session,
     *,
     conversation,
     content: str,
@@ -169,7 +231,7 @@ def stream_reply(
     model=None,
     heartbeat_seconds: float | None = None,
 ):
-    """边吐边攒：一片一片给出去，全部成功之后才写库。
+    """边吐边攒：一片一片给出去，跑完写库。
 
     产出的事件（路由层据此拼帧）：
 
@@ -177,27 +239,45 @@ def stream_reply(
         ("tool",  "today")  正要执行某个工具
         ("ping",  None)     心跳：这段时间没有别的东西可发
 
-    失败时生成器就地中断，save_reply 一行都没执行，所以数据库里不会留下
-    半句 AI 回复。已经吐到客户端的那半句，只能由客户端自己丢弃
+    和上一版（2026-11-20）相比，唯一的区别是**生成和落库发生在一个后台线程**，
+    这个函数只读它的输出。带来的性质：
+
+      · 客户端断开 → 生成器被 close() → 后台线程继续跑到结束并落库；
+      · 生成失败   → 后台不落库，异常在消费方抛出，路由照常发 error 帧；
+      · 正常结束   → 落库发生在 `_STREAM_END` 之前，所以 `done` 发出时库里已经有了。
+
+    已经吐到客户端、但这一轮最终失败的那半句，仍然只能由客户端自己丢弃
     —— 这正是要发 error 事件的原因。
 
     **心跳必须包在模型流上**，而不是包在整条流上：真正会长时间没字节的，
-    是第一片到来之前那段推理时间。路由层拿到的已经是「攒好节奏」的事件，
-    在那里发心跳就发晚了。
+    是第一片到来之前那段推理时间。这一版它在后台线程里跑，所以客户端断开
+    之后心跳也不会停止（虽然已经没人接收了）。
     """
-    parts: list[str] = []
-    events = stream_tools([*history, HumanMessage(content=content)], model=model)
+    engine = get_engine()
     interval = HEARTBEAT_SECONDS if heartbeat_seconds is None else heartbeat_seconds
+    out: Queue = Queue()
 
-    for kind, payload in with_heartbeat(events, interval_seconds=interval):
-        if kind == "delta":
-            parts.append(payload)
-        yield kind, payload
-
-    save_reply(
-        session,
-        conversation=conversation,
-        user_content=content,
-        answer="".join(parts),
-        user_id=user_id,
+    worker = Thread(
+        target=_run_turn,
+        kwargs={
+            "engine": engine,
+            "conversation_id": conversation.id,
+            "content": content,
+            "history": history,
+            "user_id": user_id,
+            "model": model,
+            "interval": interval,
+            "out": out,
+        },
+        daemon=True,
+        name="chat-turn",
     )
+    worker.start()
+
+    while True:
+        kind, payload = out.get()
+        if kind is _STREAM_END:
+            return
+        if kind == "error":
+            raise payload
+        yield kind, payload

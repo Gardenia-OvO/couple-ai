@@ -73,7 +73,6 @@ def chat_stream(
     def frames():
         try:
             for kind, value in stream_reply(
-                session,
                 conversation=conversation,
                 content=payload.content,
                 history=history,
