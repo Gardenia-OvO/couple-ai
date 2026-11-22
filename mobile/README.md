@@ -113,3 +113,28 @@ cd android && ./gradlew assembleDebug
 | 换了 WiFi，局域网 IP 变了 | 装好的包突然连不上 | App 登录页有「服务器：…（点一下改）」，改完刷新，不用重新打包 |
 
 > 这几条不是「理论上可能」——每一条都会表现成「装上了但打不开/一直转圈」，而日志里什么都看不到。
+
+## 在 PyCharm 里一键跑（不用每次传手机）
+
+模拟器是**独立进程**，PyCharm 只是「替你按按钮」。项目里已经配好三个运行配置
+（右上角绿色三角左边的下拉框）：
+
+| 运行配置 | 做什么 |
+| :--- | :--- |
+| 一键跑起来（后端+模拟器+装包） | 后端没跑就起、模拟器没开就开、然后打包安装并启动 App |
+| 启动安卓模拟器 | 只开模拟器（首次 1–2 分钟，之后有快照） |
+| 打包并装到模拟器 | 只做「打包 → 覆盖安装 → 启动」（改完代码点这个，20–40 秒） |
+
+配置存在 `.idea/runConfigurations/*.xml`，用的是 PyCharm 的 **Shell Script** 类型
+（需要 Professional 版）。Community 版没有这个类型，用下面任意一种替代：
+
+- 底部 Terminal：`./dev.sh`
+- Preferences → Tools → External Tools 新建一条，Program 填 `/bin/bash`，
+  Arguments 填 `$ProjectFileDir$/dev.sh`
+
+几个容易踩的点：
+
+- 模拟器窗口是独立的应用窗口，**最小化 PyCharm 不会带走它**；关掉 PyCharm 它也不会停。
+- 想停模拟器：关它的窗口，或 `adb emu kill`。
+- PyCharm 不像 Android Studio 那样有 Device Manager，**没法把模拟器嵌进 IDE 面板里**。
+- 脚本里的 `adb` / `gradle` / `java` 全用绝对路径，所以不依赖 PyCharm 的 PATH 配置。
