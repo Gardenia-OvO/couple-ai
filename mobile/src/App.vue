@@ -389,6 +389,12 @@ function scrollToBottom() {
 
 watch([() => messages.value.length, tailLength], scrollToBottom);
 
+// 从记忆页切回来时把对话滚到底：不然看到的是很久以前的第一句，
+// 而用户刚离开的地方其实是最新的一句
+watch(page, (next) => {
+  if (next === "chat") scrollToBottom();
+});
+
 onMounted(async () => {
   if (!token.value) return;
   try {
