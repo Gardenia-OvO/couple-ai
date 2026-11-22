@@ -1,0 +1,23 @@
+# 直接依赖（import 得到的），版本钉在 2026-11-22 实际跑通的那一套。
+#
+# 只记直接依赖：langchain-openai / chromadb / fastembed 各自拖几十个传递依赖，
+# 全写进来第二天就没人对得上了。要精确复现环境用 `pip freeze`，要能装起来用这份。
+#
+# Python 3.14（.venv 里的版本）。日期工具用 zoneinfo，Windows 上需要额外的
+# tzdata 包，macOS / Linux 自带系统时区库。
+
+# ── Web 与数据 ───────────────────────────────────────────────
+fastapi==0.143.3
+uvicorn==0.54.0
+sqlmodel==0.0.48          # 拖 sqlalchemy 2.x + pydantic 2.x
+
+# ── 模型与检索 ───────────────────────────────────────────────
+langchain-core==1.6.10
+langchain-openai==1.7.2   # 走 DeepSeek 的 OpenAI 兼容接口
+chromadb==1.5.9           # 派生索引（正文仍在 SQLite）
+fastembed==0.9.1          # bge-small-zh-v1.5，首次运行下 95MB
+numpy==2.5.5
+
+# ── 其它 ─────────────────────────────────────────────────────
+python-dotenv==1.2.4
+pytest==9.1.1
