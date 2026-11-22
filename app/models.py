@@ -88,3 +88,22 @@ class Memory(SQLModel, table=True):
     category: str = Field(default="其他")
     created_by: int | None = Field(default=None, foreign_key="users.id")
     created_at: datetime = Field(default_factory=utcnow)
+
+class RefreshToken(SQLModel, table=True):
+    """长期登录凭证（可撤销）。
+
+    为什么它不是 JWT：JWT 一旦签出去就收不回来，只能等它过期。要「退出登录
+    真的退出」「换手机旧设备掉线」，就必须有一张**服务端能改的表**。
+
+    存哈希不存原文：这个串等同于密码，库被看到时不能直接拿去登录。
+    轮换：每次刷新作废旧的那条、发一条新的——旧 token 被偷走也只用得了一次。
+    """
+
+    __tablename__ = "refresh_tokens"
+
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    token_hash: str = Field(unique=True, index=True)
+    expires_at: datetime
+    created_at: datetime = Field(default_factory=utcnow)
+    revoked_at: datetime | None = Field(default=None)

@@ -36,8 +36,23 @@ class RegisterResponse(SQLModel):
 
 
 class TokenResponse(SQLModel):
+    """一次登录（或一次刷新）拿到的两种凭证。
+
+    `token` 是短期 access token（JWT，每个请求都带）；`refresh_token` 是
+    长期凭证，只在换 access 时用一次，换完就作废（轮换）。
+
+    `expires_in` 是 access token 的剩余秒数：客户端可以据此提前刷新，
+    而不是等一个 401 再补救。给 0 表示「服务端没说」，客户端就按 401 走。
+    """
     token: str
     token_type: str = "bearer"
+    refresh_token: str = ""
+    expires_in: int = 0
+
+
+class RefreshRequest(SQLModel):
+    """刷新 / 退出登录的请求体。"""
+    refresh_token: str
 
 
 # ── 查询接口的响应体（第四天）─────────────────────────────────

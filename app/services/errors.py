@@ -20,6 +20,12 @@ class InvalidPassword(Exception):
 class InvalidCredentials(Exception):
     """用户名或密码错误。"""
 
+class InvalidUsername(Exception):
+    """用户名不符合格式规则（空、太短、太长、含不允许的字符）。"""
+
+class InvalidRefreshToken(Exception):
+    """refresh token 无效：不存在、已撤销、已过期，或对应的用户没了。"""
+
 class ConversationNotFound(Exception):
     """会话不存在。"""
 

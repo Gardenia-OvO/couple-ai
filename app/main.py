@@ -43,6 +43,8 @@ from app.services.errors import (
     InvalidInviteCode,
     InvalidCredentials,
     InvalidPassword,
+    InvalidRefreshToken,
+    InvalidUsername,
     NotSpaceMember,
     SpaceNotFound,
     UsernameAlreadyExist,
@@ -140,6 +142,19 @@ def _username_taken(request, exc):
 @app.exception_handler(InvalidPassword)
 def _invalid_password(request, exc):
     return JSONResponse(status_code=400, content={"error": "InvalidPassword", "detail": str(exc)})
+
+
+@app.exception_handler(InvalidUsername)
+def _invalid_username(request, exc):
+    return JSONResponse(status_code=400, content={"error": "InvalidUsername", "detail": str(exc)})
+
+
+@app.exception_handler(InvalidRefreshToken)
+def _invalid_refresh_token(request, exc):
+    # 401 而不是 403：这就是「你现在的登录状态无效了」，客户端该回登录页
+    return JSONResponse(
+        status_code=401, content={"error": "InvalidRefreshToken", "detail": str(exc)}
+    )
 
 
 @app.exception_handler(InvalidCredentials)

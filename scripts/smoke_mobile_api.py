@@ -3,10 +3,12 @@
 和 `tests/` 的区别：那些用假模型、临时库，守的是契约；这个跑在
 **正在运行的后端 + 开发库**上，守的是「装到手机上之后，两个人真的能各走一遍」。
 
-覆盖 2026-11-22 移动端收尾的三件事：
+覆盖 2026-11-22 的六件事：
   ① 消息带发送者（对方说的话不能显示成「我发的」）
   ② 会话能新建、能点名续写（不串到别的会话）
   ③ 记忆能看/记/删，且删不了对方记的
+  ④ 登录发一对凭证；refresh 轮换；重放旧串 401；退出后失效
+  ⑤ 用户名规则：不合规 400，中文可用
 
 跑法（后端要先起在 8000）：
 
@@ -153,6 +155,37 @@ def main() -> int:
     check(r.status_code == 403 and r.json()["error"] == "NotMemoryOwner", "B 删不了 A 记的")
     r = call("DELETE", f"/api/memories/{memory['id']}", token=token_a)
     check(r.status_code == 204, "A 删得掉自己记的")
+
+    # ── 长期登录：refresh 轮换 ────────────────────────────────
+    pair = call("POST", "/api/auth/login", json={"username": MING, "password": PASSWORD}).json()
+    check(bool(pair.get("refresh_token")), "登录同时发了 refresh token")
+    check(pair.get("expires_in", 0) > 0, "登录告诉了客户端 access token 还剩多久")
+
+    fresh = call("POST", "/api/auth/refresh", json={"refresh_token": pair["refresh_token"]})
+    check(fresh.status_code == 200, "用 refresh 换到新的一对")
+    rotated = fresh.json()
+    check(
+        call("POST", "/api/auth/refresh", json={"refresh_token": pair["refresh_token"]}).status_code == 401,
+        "旧的 refresh 轮换后立刻失效（重放 401）",
+    )
+    check(
+        call("GET", "/api/auth/me", token=rotated["token"]).json()["username"] == MING,
+        "新的 access token 能用",
+    )
+    check(
+        call("POST", "/api/auth/logout", json={"refresh_token": rotated["refresh_token"]}).status_code == 204,
+        "退出登录回 204",
+    )
+    check(
+        call("POST", "/api/auth/refresh", json={"refresh_token": rotated["refresh_token"]}).status_code == 401,
+        "退出之后 refresh 失效",
+    )
+
+    # ── 用户名规则 ────────────────────────────────────────────
+    r = call("POST", "/api/auth/register", json={"username": "小明 红", "password": PASSWORD})
+    check(r.status_code == 400 and r.json()["error"] == "InvalidUsername", "带空格的用户名 400")
+    r = call("POST", "/api/auth/register", json={"username": f"中文_{STAMP}", "password": PASSWORD})
+    check(r.status_code == 201, "中文 + 下划线的用户名可以注册")
 
     print(f"\n全部通过：{passed} 项检查（{API}）")
     return 0

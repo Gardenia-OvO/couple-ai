@@ -11,13 +11,13 @@ import time
 
 import pytest
 
-from app.security import create_token, decode_token
+from app.security import ACCESS_TOKEN_TTL, create_token, decode_token
 from tests.helpers import TEST_SECRET
 
 # 攻击者猜的密钥：和 TEST_SECRET 无关，用来验证「换一把密钥就该被拒」。
 OTHER_KEY = b"attacker-guess"
 
-TOKEN_TTL = 24 * 3600
+TOKEN_TTL = ACCESS_TOKEN_TTL
 
 
 def _segment(token: str, index: int) -> dict:
@@ -41,7 +41,7 @@ def test_token_header_is_hs256(token):
 
 
 def test_token_payload_shape(token):
-    """payload 里应该只有 sub 和 exp，且 exp 在 24 小时之内。
+    """payload 里应该只有 sub 和 exp，且 exp 在 access token 的寿命之内。
 
     sub 是字符串 —— JWT 规范里 sub 是 string，而 user_id 是整数，
     create_token 里已经 str() 过了，这里把这条约定固定在测试里。
@@ -53,7 +53,7 @@ def test_token_payload_shape(token):
     exp = payload["exp"]
     now = time.time()
     assert isinstance(exp, int), f"exp 应该是整数时间戳: {exp!r}"
-    assert now < exp <= now + TOKEN_TTL + 60, f"exp 不在 24 小时内: exp={exp}, now={now}"
+    assert now < exp <= now + TOKEN_TTL + 60, f"exp 超出寿命: exp={exp}, now={now}"
 
 
 def test_token_has_three_segments(token):
@@ -64,6 +64,11 @@ def test_token_has_three_segments(token):
     for name, seg in zip(("header", "payload", "signature"), parts):
         assert seg, f"{name} 段是空的"
         assert not seg.startswith("b'"), f"{name} 段没 decode: {seg!r}"
+
+
+def test_expired_token_is_rejected():
+    """ttl 给负数 = 一个签出来就已经过期的 token。用它验「过期这条分支真的在」。"""
+    assert decode_token(create_token(1, TEST_SECRET, ttl_seconds=-1), TEST_SECRET) is None
 
 
 def test_token_roundtrip():

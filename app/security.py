@@ -20,6 +20,7 @@ import hashlib
 import hmac
 import os
 import json
+import secrets
 import time
 
 
@@ -29,6 +30,34 @@ SCRYPT_R = 8
 SCRYPT_P = 1
 DK_LEN = 32          # digest 字节数
 SALT_LEN = 16        # salt 字节数
+
+# ── 两种凭证，两种寿命 ──────────────────────────────────────────
+#
+# access token（JWT）：短期、无状态、每个请求都带。它一旦签出去就收不回来，
+#   所以寿命要短——被偷走能用的时间窗口就是它的 TTL。2 小时。
+# refresh token（随机串，库里存哈希）：长期、可撤销、只在换 access 时用一次。
+#   30 天，每次刷新都轮换（旧的立刻作废）。
+#
+# 用环境变量是为了**测试能把它调短**：验过期的用例不该靠 sleep 24 小时。
+ACCESS_TOKEN_TTL = int(os.getenv("ACCESS_TOKEN_TTL_SECONDS", 2 * 3600))
+REFRESH_TOKEN_TTL = int(os.getenv("REFRESH_TOKEN_TTL_SECONDS", 30 * 24 * 3600))
+
+# 随机 token 的字节数。32 字节 = 256 位，远超暴力猜的可行范围。
+REFRESH_TOKEN_BYTES = 32
+
+
+def new_refresh_token() -> str:
+    """造一个不透明的随机串（不是 JWT：它不需要被解析，只需要被比对）。"""
+    return secrets.token_urlsafe(REFRESH_TOKEN_BYTES)
+
+
+def hash_refresh_token(token: str) -> str:
+    """库里只存哈希。
+
+    为什么不用 bcrypt/scrypt：这个串本身就是 256 位随机数，没有「猜密码」的
+    空间，sha256 足够；用慢哈希反而让每个请求白付 40ms。
+    """
+    return hashlib.sha256(token.encode()).hexdigest()
 
 def _b64url(data: bytes) -> str:
     """base64url 编码，并去掉末尾的 = （JWT 规定签名部分不带填充）"""
@@ -65,10 +94,15 @@ def verify_password(password: str, stored: str) -> bool:
         # 注意：stored 是脏数据（空串、少一段、不是 base64）时必须返回 False，
         return False
 
-def create_token(user_id: int,  secret: bytes, ttl_seconds: int = 24*3600) -> str:
-    """签发 JWT：sub 放 user_id，exp 是过期时间"""
+def create_token(user_id: int, secret: bytes, ttl_seconds: int | None = None) -> str:
+    """签发 JWT：sub 放 user_id，exp 是过期时间。
+
+    `ttl_seconds` 不传就用 ACCESS_TOKEN_TTL（默认 2 小时）。传参的用途是
+    测试要造「已经过期的 token」，不必真的等两小时。
+    """
+    ttl = ACCESS_TOKEN_TTL if ttl_seconds is None else ttl_seconds
     header = {"alg": "HS256", "typ": "JWT"}
-    payload = {"sub": str(user_id), "exp": int(time.time()) + ttl_seconds}
+    payload = {"sub": str(user_id), "exp": int(time.time()) + ttl}
     # ① 两段 dict 各自 json.dumps → _b64url，得到 h 和 p
     h = _b64url(json.dumps(header, separators=(",", ":")).encode())
     p = _b64url(json.dumps(payload, separators=(",", ":")).encode())
