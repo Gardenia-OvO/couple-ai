@@ -1,5 +1,7 @@
 """测试用的公共小工具。"""
 
+from langchain_core.messages import AIMessage
+
 from app.ai.chat import Chunk
 
 
@@ -7,30 +9,57 @@ from app.ai.chat import Chunk
 # 而环境变量只能是 str —— 两处形态不同，但来源是这一个常量。
 TEST_SECRET = b"test-only-secret-0123456789abcdef"
 
-def make_stream(pieces, fail_after=None):
-    """造一个假的模型流。
 
-    fail_after=None：正常吐完所有分片
-    fail_after=2：吐完前 2 片之后抛错，模拟「流式请求中途失败」
+class FakeModel:
+    """一个假模型，**同时**长着两张脸。
 
-    返回的 factory 上挂了 calls，记录每次调用收到的 messages，
-    用于断言「我们到底把什么发给了模型」。
+    为什么一张脸不够：项目里有两条调用路径，对「模型」的要求不一样——
+
+      · 流式路径（`stream_answer`）要 `factory(messages)` 返回一个生成器，
+        好让「边生成边返回」成立；
+      · 工具路径（`run_tools`）要 `bind_tools(...)` + `invoke(messages)`
+        返回一整条 `AIMessage`，因为 `tool_calls` 要和执行结果对上。
+
+    所以这个类既能当函数调用（`__call__`），也有 `bind_tools` / `invoke`。
+    两种用法共用同一份 `calls` 记录和同一套 `fail_after` 注入，测试不必
+    为「我传的是哪种假模型」而分叉。
+
+    `fail_after=None`：正常吐完所有分片
+    `fail_after=1`：吐完第 1 片之后抛错，模拟「请求中途失败」
     """
-    calls = []
 
-    def factory(messages):
-        calls.append(list(messages))
+    def __init__(self, pieces, fail_after=None):
+        self.pieces = list(pieces)
+        self.fail_after = fail_after
+        self.calls: list[list] = []
+        self.bound_tools: list[str] | None = None
 
-        def gen():
-            for index, piece in enumerate(pieces):
-                if fail_after is not None and index >= fail_after:
-                    raise RuntimeError("模拟网络中断")
-                yield Chunk(content=piece)
+    def __call__(self, messages):
+        """老用法：当 stream_factory 传，返回生成器。"""
+        self.calls.append(list(messages))
+        return self._stream()
 
-        return gen()
+    def _stream(self):
+        for index, piece in enumerate(self.pieces):
+            if self.fail_after is not None and index >= self.fail_after:
+                raise RuntimeError("模拟网络中断")
+            yield Chunk(content=piece)
 
-    factory.calls = calls
-    return factory
+    def bind_tools(self, tools):
+        """新用法：当 model 传。记下被问到的工具，返回自己即可。"""
+        self.bound_tools = [each.name for each in tools]
+        return self
+
+    def invoke(self, messages):
+        self.calls.append(list(messages))
+        # 拼的是 chunk 里的文本，不是 Chunk 对象：流式路径要的是带 .content
+        # 的分片，一次性返回要的是一整条字符串，两者只在出口处不同。
+        return AIMessage(content="".join(chunk.content for chunk in self._stream()))
+
+
+def make_stream(pieces, fail_after=None):
+    """造一个假模型（两张脸都能用）。名字保留，调用点不用改。"""
+    return FakeModel(pieces, fail_after=fail_after)
 
 
 def describe(messages):

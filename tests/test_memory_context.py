@@ -28,7 +28,7 @@ def ask(session, demo, question: str = "今晚吃什么"):
         user_id=demo["ming"],
         space_id=demo["space_a"],
         content=question,
-        stream_factory=factory,
+        model=factory,
     )
     # factory.calls[0] 是第一次调用收到的整串消息，第 0 条就是 SystemMessage
     return factory.calls[0][0].content

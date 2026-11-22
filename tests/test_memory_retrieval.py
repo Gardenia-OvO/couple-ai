@@ -34,7 +34,7 @@ def ask(session, demo, question: str) -> str:
         user_id=demo["ming"],
         space_id=demo["space_a"],
         content=question,
-        stream_factory=factory,
+        model=factory,
     )
     return factory.calls[0][0].content
 

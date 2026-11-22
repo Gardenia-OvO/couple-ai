@@ -1,7 +1,8 @@
 from langchain_core.messages import (AIMessage, BaseMessage, HumanMessage, SystemMessage)
 
 from app.models import Conversation, Message, utcnow
-from app.ai.chat import system_prompt, ask, stream_answer
+from app.ai.agent import run_tools
+from app.ai.chat import system_prompt, stream_answer
 from app.services.memory_service import retrieve_memories
 from app.services.space_service import list_messages, require_membership, get_or_create_conversation
 
@@ -74,18 +75,27 @@ def save_reply(session, *, conversation, user_content: str, answer: str) -> None
     session.add(conversation)
     session.commit()
 
-def send_message(session, *, user_id: int, space_id: int, content: str, conversation_id: int | None = None, label: str = "AI", stream_factory=None) -> str:
-    """完整的一轮对话：授权 → 定位会话 → 拼历史 → 调模型 → 成功才落库"""
+def send_message(session, *, user_id: int, space_id: int, content: str, conversation_id: int | None = None, model=None) -> str:
+    """完整的一轮对话：授权 → 定位会话 → 拼历史 → 跑工具循环 → 成功才落库
+
+    第 4 步从「调一次模型」变成了「跑一轮 `run_tools`」。多出来的可能性只有
+    一个：模型可以说「我要查今天的日期」，我们执行、把结果塞回去、再问一遍。
+
+    落库仍然只写两条：用户那句和模型**最终**那句。中间的 tool 往返是过程，
+    不是对话内容——把它存进去，用户翻历史会看到一串 `{"start": "2026-10-15"}`
+    这样的机器话，而那不是他们说过的话。
+    """
     # 1. 授权 —— 必须在最前面，确保安全性，没资格就一个字都不读
     require_membership(session, user_id=user_id, space_id=space_id)
-    # 2. 定位会话（指定了就用指定的，没指定就接着上次聊）
+    # 2. 定位会话（没指定就接着上次聊）
     conversation = get_or_create_conversation(
         session, space_id=space_id, user_id=user_id, title_seed=content
     )
-    # 3. 从数据库拼出历史
-    history = build_history(session, conversation.id, space_id, content)
-    # 4. 调模型（只调一次！）
-    answer = ask(content, history, label=label, verbose=False, stream_factory=stream_factory)
+    # 3. 从数据库拼出历史，再把这一句接上去
+    messages = build_history(session, conversation.id, space_id, content)
+    messages.append(HumanMessage(content=content))
+    # 4. 跑一轮（可能是 1 次模型调用，也可能是「要工具 → 再问」）
+    answer, _ = run_tools(messages, model=model)
     # 5. 落库
     save_reply(session, conversation=conversation, user_content=content, answer=answer)
 

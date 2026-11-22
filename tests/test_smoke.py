@@ -15,7 +15,7 @@ def test_success_saves_two_messages(session, demo):
         user_id=demo["ming"],
         space_id=demo["space_a"],
         content="我们第一次见面在图书馆。",
-        stream_factory=factory,
+        model=factory,
     )
 
     assert answer == "记下了。"

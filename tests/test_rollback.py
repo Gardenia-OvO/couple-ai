@@ -21,7 +21,7 @@ def test_midway_failure_saves_nothing(session, demo):
             user_id=demo["ming"],
             space_id=demo["space_a"],
             content="她最喜欢什么动物？",
-            stream_factory=factory,
+            model=factory,
         )
 
     rows = session.exec(select(Message)).all()
@@ -37,7 +37,7 @@ def test_failed_turn_keeps_earlier_history(session, demo):
         user_id=demo["ming"],
         space_id=demo["space_a"],
         content="我女朋友最喜欢的动物是猫。",
-        stream_factory=ok_factory,
+        model=ok_factory,
     )
 
     # 第二轮：中途失败
@@ -48,7 +48,7 @@ def test_failed_turn_keeps_earlier_history(session, demo):
             user_id=demo["ming"],
             space_id=demo["space_a"],
             content="她最喜欢什么动物？",
-            stream_factory=bad_factory,
+            model=bad_factory,
         )
 
     # 库里只剩第一轮那一问一答
@@ -68,7 +68,7 @@ def test_outsider_cannot_send(session, demo):
             user_id=demo["gang"],        # 小刚在 space_b，不在 space_a
             space_id=demo["space_a"],
             content="偷偷看一眼",
-            stream_factory=make_stream(["不该出现的内容"]),
+            model=make_stream(["不该出现的内容"]),
         )
 
     rows = session.exec(select(Message)).all()

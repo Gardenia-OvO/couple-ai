@@ -19,7 +19,7 @@ def test_same_space_shares_history(session, demo):
         user_id=demo["ming"],
         space_id=demo["space_a"],
         content="我女朋友最喜欢的动物是猫。",
-        stream_factory=factory,
+        model=factory,
     )
 
     # ② 小红接着问（换人了，但同一个空间）
@@ -28,7 +28,7 @@ def test_same_space_shares_history(session, demo):
         user_id=demo["hong"],
         space_id=demo["space_a"],
         content="她最喜欢什么动物？",
-        stream_factory=factory,
+        model=factory,
     )
 
     # ③ 看第二次调用「发给模型的消息」
@@ -47,7 +47,7 @@ def test_other_space_never_sees_it(session, demo):
         user_id=demo["ming"],
         space_id=demo["space_a"],
         content="我女朋友最喜欢的动物是猫。",
-        stream_factory=factory,
+        model=factory,
     )
 
     # ② 小刚在 space_b 说一句话
@@ -56,7 +56,7 @@ def test_other_space_never_sees_it(session, demo):
         user_id=demo["gang"],
         space_id=demo["space_b"],
         content="我女朋友最喜欢的动物是兔子。",
-        stream_factory=factory,
+        model=factory,
     )
 
     # ③ 断言 factory.calls[1](第二次,发生在 space_b)里:
