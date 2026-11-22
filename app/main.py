@@ -42,6 +42,7 @@ from app.services.errors import (
     NotMemoryOwner,
     InvalidInviteCode,
     InvalidCredentials,
+    InvalidPassword,
     NotSpaceMember,
     SpaceNotFound,
     UsernameAlreadyExist,
@@ -134,6 +135,11 @@ def _not_memory_owner(request, exc):
 @app.exception_handler(UsernameAlreadyExist)
 def _username_taken(request, exc):
     return JSONResponse(status_code=409, content={"error": "UsernameAlreadyExist", "detail": str(exc)})
+
+
+@app.exception_handler(InvalidPassword)
+def _invalid_password(request, exc):
+    return JSONResponse(status_code=400, content={"error": "InvalidPassword", "detail": str(exc)})
 
 
 @app.exception_handler(InvalidCredentials)

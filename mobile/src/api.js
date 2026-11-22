@@ -52,7 +52,7 @@ async function request(path, { method = "GET", body, auth = true } = {}) {
 }
 
 export const api = {
-  /** 注册。用户名已存在时后端回 409，交给界面去提示「改名或直接登录」 */
+  /** 注册。用户名已存在时后端回 409「该用户名已被使用」，密码不合规时回 400 */
   async register(username, password) {
     await request("/api/auth/register", {
       method: "POST",

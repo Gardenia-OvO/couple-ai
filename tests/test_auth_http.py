@@ -19,6 +19,18 @@ def test_duplicate_username_409(client):
     r2 = client.post("/api/auth/register", json={"username": "xiaoming", "password": "couple2026"})
     assert r1.status_code == 201
     assert r2.status_code == 409
+    assert r2.json()["detail"] == "该用户名已被使用"
+
+
+def test_weak_password_400(client):
+    r = client.post("/api/auth/register", json={"username": "xiaoming", "password": "abcdefgh"})
+    assert r.status_code == 400
+    assert r.json()["error"] == "InvalidPassword"
+
+
+def test_register_accepts_three_categories(client):
+    r = client.post("/api/auth/register", json={"username": "xiaoming", "password": "Abcdefgh"})
+    assert r.status_code == 201
 
 def test_login_returns_jwt(client):
     client.post("/api/auth/register",json={"username": "xiaoming", "password": "couple2026"})
@@ -35,3 +47,4 @@ def test_failed_logins_are_indistinguishable(client):
     assert r1.status_code == 401
     assert r2.status_code == 401
     assert r1.json() == r2.json()
+    assert r1.json()["detail"] == "用户名或密码错误"

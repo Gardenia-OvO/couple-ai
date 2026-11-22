@@ -52,7 +52,7 @@ else
 fi
 API_BASE="${API_BASE:-$DEFAULT_API}"
 
-echo "设备：$SERIAL（$KIND）"
+echo "设备：${SERIAL}（${KIND}）"
 echo "后端：$API_BASE"
 
 cd "$ROOT/mobile"

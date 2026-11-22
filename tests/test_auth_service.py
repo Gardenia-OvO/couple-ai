@@ -1,7 +1,12 @@
 import pytest
 
-from app.services.auth_service import register_user, verify_password, authenticate
-from app.services.errors import UsernameAlreadyExist, InvalidCredentials
+from app.services.auth_service import (
+    register_user,
+    verify_password,
+    authenticate,
+    password_too_weak,
+)
+from app.services.errors import UsernameAlreadyExist, InvalidCredentials, InvalidPassword
 
 
 def test_register_assigns_id(session):
@@ -37,3 +42,39 @@ def test_failed_logins_are_indistinguishable(session):
 
     assert type(wrong_pwd.value) is type(no_user.value), "两种失败用了不同异常"
     assert str(wrong_pwd.value) == str(no_user.value), "两种失败文案不同"
+
+
+# 密码规则：「英文字符 / 大写 / 小写 / 数字」四类里至少三类
+@pytest.mark.parametrize(
+    "password",
+    [
+        "couple2026",   # 英文 + 小写 + 数字
+        "COUPLE2026",   # 英文 + 大写 + 数字
+        "Abcdefgh",     # 英文 + 大写 + 小写
+        "Abc123",       # 四类全中
+    ],
+)
+def test_password_rule_accepts_three_categories(password):
+    assert password_too_weak(password) is False
+
+
+@pytest.mark.parametrize(
+    "password",
+    [
+        "abcdefgh",     # 英文 + 小写，只有两类
+        "ABCDEFGH",     # 英文 + 大写，只有两类
+        "12345678",     # 只有数字
+        "",             # 空密码
+    ],
+)
+def test_password_rule_rejects_fewer_than_three_categories(password):
+    assert password_too_weak(password) is True
+
+
+def test_register_rejects_weak_password(session):
+    with pytest.raises(InvalidPassword):
+        register_user(session, username="xiaoming", password="abcdefgh")
+
+    # 关键：失败的注册不能留下半个用户
+    with pytest.raises(InvalidCredentials):
+        authenticate(session, username="xiaoming", password="abcdefgh")

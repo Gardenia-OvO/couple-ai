@@ -12,9 +12,22 @@ const password = ref("");
 // 结果谁也不知道自己是在注册还是在登录。
 const mode = ref("login");
 
+// 密码规则：英文字符 / 大写字母 / 小写字母 / 数字，四类里至少占三类。
+// 登录时不管——老账号的密码可能是按旧规则来的，拦下来会让人登不进去。
+const PASSWORD_RULE = "密码至少需要包含英文字符、大写英文字母、小写英文字母、数字中的三项";
+const PASSWORD_GROUPS = [/[A-Za-z]/, /[A-Z]/, /[a-z]/, /[0-9]/];
+
+function passwordIsWeak(value) {
+  return PASSWORD_GROUPS.filter((re) => re.test(value)).length < 3;
+}
+
 const space = ref(null);
+const spaces = ref([]);              // 我加入的所有空间，多于一个时界面给个下拉切换
 const spaceName = ref("");
-const joinCode = ref("");
+const joinCode = ref("");            // 「还没有空间」那一步的邀请码输入
+const registerInviteCode = ref("");  // 注册表单里的可选项：填了就直接进对方空间
+const otherInviteCode = ref("");     // 已经在空间里时，再加入/切换到另一个空间
+const joinError = ref("");           // 加入空间失败只提示在这一小块，不污染对话区
 const copied = ref(false);
 
 const messages = ref([]);
@@ -41,21 +54,49 @@ function editServer() {
 function switchMode(next) {
   mode.value = next;
   error.value = "";
+  joinError.value = "";
   password.value = "";
+}
+
+async function refreshSpaces() {
+  spaces.value = await api.mySpaces();
+  return spaces.value;
 }
 
 async function submitAuth() {
   error.value = "";
+  // 注册前先按同一套规则检查一遍：省一次往返，也不用等后端 400 才知道格式不对
+  if (mode.value === "register" && passwordIsWeak(password.value)) {
+    error.value = PASSWORD_RULE;
+    return;
+  }
   busy.value = true;
   try {
-    if (mode.value === "register") {
+    const isRegister = mode.value === "register";
+    if (isRegister) {
       await api.register(username.value.trim(), password.value);
     }
     token.value = await api.login(username.value.trim(), password.value);
     localStorage.setItem("username", username.value.trim());
     password.value = "";
-    const spaces = await api.mySpaces();
-    space.value = spaces[0] ?? null;
+
+    let joined = null;
+    if (isRegister && registerInviteCode.value.trim()) {
+      // 邀请码填错不该把刚注册好的账号也一起否掉：账号已经建好、token 也有了，
+      // 这里只把用户带到「还没有空间」那一步，让他重填或直接建一个。
+      try {
+        joined = await api.joinSpace(registerInviteCode.value.trim());
+      } catch (e) {
+        joinCode.value = registerInviteCode.value.trim();
+        registerInviteCode.value = "";
+        error.value = describeInviteError(e, "注册成功，但");
+        return;
+      }
+      registerInviteCode.value = "";
+    }
+
+    await refreshSpaces();
+    space.value = joined ?? spaces.value[0] ?? null;
     await loadHistory();
   } catch (e) {
     error.value = describeAuthError(e);
@@ -65,9 +106,15 @@ async function submitAuth() {
 }
 
 function describeAuthError(e) {
-  if (e.status === 409) return "这个名字已经有人用了，换个名字注册，或者直接登录";
-  if (e.status === 401) return "用户名或密码不对";
+  if (e.code === "UsernameAlreadyExist" || e.status === 409) return "该用户名已被使用";
+  if (e.code === "InvalidPassword") return PASSWORD_RULE;
+  if (e.status === 401) return "用户名或密码错误";
   return e.message || "请求失败，检查一下服务器地址";
+}
+
+function describeInviteError(e, prefix = "") {
+  const reason = e.code === "InvalidInviteCode" ? "邀请码不对，或者已经被换掉了" : e.message;
+  return prefix + reason;
 }
 
 async function createSpace() {
@@ -75,6 +122,7 @@ async function createSpace() {
   busy.value = true;
   try {
     space.value = await api.createSpace(spaceName.value.trim() || "我们的空间");
+    await refreshSpaces();
     await loadHistory();
   } catch (e) {
     error.value = e.message;
@@ -89,12 +137,41 @@ async function joinSpace() {
   try {
     space.value = await api.joinSpace(joinCode.value.trim());
     joinCode.value = "";
+    await refreshSpaces();
     await loadHistory();
   } catch (e) {
-    error.value = e.code === "InvalidInviteCode" ? "邀请码不对，或者已经被换掉了" : e.message;
+    error.value = describeInviteError(e);
   } finally {
     busy.value = false;
   }
+}
+
+// 已经在某个空间里时，加入/切换到另一个空间（比如先自己建了一个，后来拿到对方的码）
+async function joinOtherSpace() {
+  const code = otherInviteCode.value.trim();
+  if (!code || busy.value) return;
+  error.value = "";
+  joinError.value = "";
+  busy.value = true;
+  try {
+    space.value = await api.joinSpace(code);
+    otherInviteCode.value = "";
+    await refreshSpaces();
+    await loadHistory();
+  } catch (e) {
+    joinError.value = describeInviteError(e);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function switchSpace(spaceId) {
+  const next = spaces.value.find((one) => one.id === Number(spaceId));
+  if (!next || next.id === space.value?.id) return;
+  error.value = "";
+  joinError.value = "";
+  space.value = next;
+  await loadHistory();
 }
 
 async function copyInvite() {
@@ -166,7 +243,11 @@ function signOut() {
   localStorage.removeItem("token");
   token.value = "";
   space.value = null;
+  spaces.value = [];
   messages.value = [];
+  joinCode.value = "";
+  otherInviteCode.value = "";
+  joinError.value = "";
 }
 
 function scrollToBottom() {
@@ -181,8 +262,8 @@ watch([() => messages.value.length, tailLength], scrollToBottom);
 onMounted(async () => {
   if (!token.value) return;
   try {
-    const spaces = await api.mySpaces();
-    space.value = spaces[0] ?? null;
+    await refreshSpaces();
+    space.value = spaces.value[0] ?? null;
     await loadHistory();
   } catch {
     signOut();
@@ -210,11 +291,15 @@ onMounted(async () => {
 
         <label>
           <span>用户名</span>
-          <input v-model="username" autocomplete="username" placeholder="比如 xiaoming" />
+          <input v-model="username" autocomplete="username" />
         </label>
         <label>
           <span>密码</span>
-          <input v-model="password" type="password" autocomplete="current-password" placeholder="自己想一个" />
+          <input v-model="password" type="password" autocomplete="current-password" />
+        </label>
+        <label v-if="mode === 'register'">
+          <span>邀请码（可选）</span>
+          <input v-model="registerInviteCode" autocomplete="off" />
         </label>
 
         <button class="primary" :disabled="busy || !username || !password" @click="submitAuth">
@@ -223,7 +308,11 @@ onMounted(async () => {
 
         <p v-if="error" class="error">{{ error }}</p>
         <p class="hint">
-          {{ mode === "login" ? "还没有账号？点上面的「注册」。" : "注册成功后会自动登录。" }}
+          {{
+            mode === "login"
+              ? "还没有账号？点上面的「注册」。"
+              : "注册成功后会自动登录；填了邀请码就直接进入对方的空间。"
+          }}
         </p>
         <button v-if="isPackaged" class="ghost small" @click="editServer">
           服务器：{{ serverLabel }}
@@ -263,6 +352,36 @@ onMounted(async () => {
         <span class="invite-code">{{ space.invite_code }}</span>
         <span class="invite-hint">{{ copied ? "已复制 ✓" : "轻触复制邀请码" }}</span>
       </button>
+
+      <!-- 自己已经有空间，也可以填别人的码加进去；多于一个空间时这里还能切换 -->
+      <details class="join-other">
+        <summary>加入 / 切换空间</summary>
+        <div class="join-body">
+          <label v-if="spaces.length > 1" class="join-pick">
+            <span>我的空间</span>
+            <select
+              :value="space.id"
+              :disabled="busy"
+              @change="switchSpace($event.target.value)"
+            >
+              <option v-for="one in spaces" :key="one.id" :value="one.id">{{ one.spacename }}</option>
+            </select>
+          </label>
+          <div class="join-row">
+            <input
+              v-model="otherInviteCode"
+              autocomplete="off"
+              placeholder="填写对方的邀请码"
+              :disabled="busy"
+              @keyup.enter="joinOtherSpace"
+            />
+            <button class="send" :disabled="busy || !otherInviteCode.trim()" @click="joinOtherSpace">
+              {{ busy ? "…" : "加入" }}
+            </button>
+          </div>
+          <p v-if="joinError" class="error">{{ joinError }}</p>
+        </div>
+      </details>
 
       <div ref="scroller" class="thread">
         <p v-if="!messages.length" class="hint center">问点什么吧，比如「今天几号」。</p>
@@ -452,6 +571,40 @@ button:disabled { opacity: .4; }
   color: transparent;
 }
 .invite-hint { font-size: 11px; color: #b8bec7; }
+
+/* 有空间之后再加/切换空间：默认折叠，只占一行，不抢对话区的高度 */
+.join-other {
+  flex: none;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.join-other summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 0;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+}
+.join-other summary::-webkit-details-marker { display: none; }
+.join-other summary::after { content: "＋"; color: #b8bec7; }
+.join-other[open] summary::after { content: "－"; }
+.join-body { display: flex; flex-direction: column; gap: 12px; padding-bottom: 14px; }
+.join-row { display: flex; align-items: center; gap: 8px; }
+.join-row input { flex: 1; padding: 8px 2px; font-size: 15px; }
+.join-pick select {
+  width: 100%;
+  padding: 8px 2px;
+  border: none;
+  border-bottom: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+}
 
 .thread {
   flex: 1;

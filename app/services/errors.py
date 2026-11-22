@@ -14,6 +14,9 @@ class NotSpaceMember(Exception):
 class UsernameAlreadyExist(Exception):
     """用户名已存在。"""
 
+class InvalidPassword(Exception):
+    """密码不符合强度规则。"""
+
 class InvalidCredentials(Exception):
     """用户名或密码错误。"""
 
