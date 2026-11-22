@@ -22,6 +22,14 @@ class User(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     username: str = Field(unique=True, index=True)
     display_name: str = Field(default="")
+    # 手机号：正式环境里和账号绑定；测试阶段允许为空。
+    # unique 在 SQLite 里允许多个 NULL，所以「都没绑」不会互相冲突。
+    phone: str | None = Field(default=None, unique=True, index=True)
+    # 头像存 data URL（前端压到 320×320 的 JPEG），不引对象存储。
+    # 只接受 png/jpeg/webp 的 data:image，不接受 SVG——SVG 能带脚本。
+    avatar: str = Field(default="")
+    birthday: str = Field(default="")          # YYYY-MM-DD，空串表示没填
+    hobbies: str = Field(default="")           # 自由文本，空串表示没填
     created_at: datetime = Field(default_factory = utcnow)
     password_hash: str = Field(default="")
 
@@ -33,6 +41,10 @@ class CoupleSpace(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     spacename: str
     invite_code: str = Field(unique=True)
+    # 空间资料：两个人共享、都能改。纪念日同样用 YYYY-MM-DD 字符串，
+    # 空串表示没填——不引入 date 类型是为了和 birthday 保持同一种读写口径。
+    anniversary: str = Field(default="")
+    description: str = Field(default="")
     created_at: datetime = Field(default_factory = utcnow)
     created_by: int | None = Field(default=None, foreign_key="users.id")
 

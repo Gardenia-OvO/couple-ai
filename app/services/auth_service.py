@@ -14,10 +14,13 @@ from app.security import (
 from app.services.errors import (
     InvalidCredentials,
     InvalidPassword,
+    InvalidPhone,
     InvalidRefreshToken,
     InvalidUsername,
+    PhoneAlreadyBound,
     UsernameAlreadyExist,
 )
+from app.services.contact import PHONE_RULE, normalize_phone, phone_invalid
 
 
 # 密码规则：下面四类字符里至少出现三类。
@@ -65,8 +68,12 @@ def username_invalid(username: str) -> bool:
     return _USERNAME_RE.fullmatch(username) is None
 
 
-def register_user(session, *, username: str, password: str) -> User:
-    """注册。密码太弱抛 InvalidPassword，用户名不合规/重复抛对应异常。"""
+def register_user(session, *, username: str, password: str, phone: str | None = None) -> User:
+    """注册。密码太弱抛 InvalidPassword，用户名/手机号不合规或重复抛对应异常。
+
+    `phone` 可选：正式环境里账号要和手机号绑定，测试阶段允许不填。
+    注册就是这一次绑定；之后在个人资料里换绑（`profile_service.update_profile`）。
+    """
     username = normalize_username(username)
 
     # 先做不用查库的两项检查：注定失败的请求不该先付一次 scrypt 的代价
@@ -80,8 +87,22 @@ def register_user(session, *, username: str, password: str) -> User:
     if user is not None:
         raise UsernameAlreadyExist("该用户名已被使用")
 
-    # 没有的话创建
-    user = User(username=username, password_hash=hash_password(password))
+    phone = normalize_phone(phone)
+    if phone_invalid(phone):
+        raise InvalidPhone(PHONE_RULE)
+    if phone is not None:
+        bound = session.exec(select(User).where(User.phone == phone)).first()
+        if bound is not None:
+            raise PhoneAlreadyBound("这个手机号已经绑定过其他账号")
+
+    # 昵称先默认成用户名：没有昵称时界面上还能显示一个人能读的名字，
+    # 用户之后可以在个人资料里改。
+    user = User(
+        username=username,
+        display_name=username,
+        phone=phone,
+        password_hash=hash_password(password),
+    )
     session.add(user)
     session.commit()
     session.refresh(user)

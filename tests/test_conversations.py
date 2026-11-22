@@ -105,13 +105,24 @@ def test_create_in_missing_space_is_404(client, demo):
     assert r.status_code == 404
 
 
-def test_new_conversation_shows_up_in_the_list(client, demo):
+def test_empty_new_conversation_is_not_in_the_history(client, demo):
+    """建了但没说话：列表里不该出现一条空会话（侧边栏会看到它）。"""
+    new_conversation(client, demo, title="旅行计划")
+
+    assert conversations(client, demo).json() == []
+
+
+def test_new_conversation_appears_after_the_first_message(client, demo, monkeypatch):
+    """说过第一句之后才进历史；显式给的标题保持不变。"""
+    use_fake_model(monkeypatch)
     created = new_conversation(client, demo, title="旅行计划").json()
+    assert conversations(client, demo).json() == []
+
+    post_chat(client, demo, "ming", "下周去青岛", conversation_id=created["id"])
 
     body = conversations(client, demo).json()
-
-    assert [one["title"] for one in body] == ["旅行计划"]
-    assert body[0]["id"] == created["id"]
+    assert [one["id"] for one in body] == [created["id"]]
+    assert body[0]["title"] == "旅行计划"
 
 
 # ── 点名会话发消息 ────────────────────────────────────────────

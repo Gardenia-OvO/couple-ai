@@ -21,8 +21,14 @@ class ChatResponse(SQLModel):
     answer: str
 
 class RegisterRequest(SQLModel):
+    """注册。
+
+    `phone` 可选：正式环境里账号要和手机号绑定，测试阶段允许不填。
+    绑定动作就发生在这一次注册里；之后在个人资料里可以换绑。
+    """
     username: str
     password: str
+    phone: str | None = None
 
 
 class LoginRequest(SQLModel):
@@ -65,6 +71,9 @@ class SpaceOut(SQLModel):
     id: int
     spacename: str
     invite_code: str
+    # 空间资料是**两个人共享**的：谁打开空间资料页都看到同一份。
+    anniversary: str = ""
+    description: str = ""
 
 
 class ConversationOut(SQLModel):
@@ -100,15 +109,33 @@ class CreateSpaceRequest(SQLModel):
     spacename: str
 
 
+class UpdateSpaceRequest(SQLModel):
+    """改空间资料。三个字段都可选：只改提交了的那几个。
+
+    `anniversary` / `description` 传空串表示清空；不传表示不动。
+    """
+    spacename: str | None = None
+    anniversary: str | None = None
+    description: str | None = None
+
+
 class JoinSpaceRequest(SQLModel):
     """凭邀请码加入。"""
     invite_code: str
 
 
 class MemberOut(SQLModel):
-    """花名册里的一条。带 username 是因为 user_id 对人没有意义。"""
+    """花名册里的一条。
+
+    除了 username，还带空间资料页要展示的公开资料（昵称/头像/生日/爱好）。
+    **不带手机号**：手机号是账号凭证，不该因为同处一个空间就互相可见。
+    """
     user_id: int
     username: str
+    display_name: str = ""
+    avatar: str = ""
+    birthday: str = ""
+    hobbies: str = ""
     role: str
     joined_at: datetime
 
@@ -119,12 +146,37 @@ class CreateConversationRequest(SQLModel):
 
 
 class UserOut(SQLModel):
-    """「我是谁」。前端要用它把消息分成「我说的」和「Ta 说的」。
+    """「我是谁」+ 个人资料。
 
     不返回 password_hash：这里显式挑字段，而不是把 User 表模型直接吐出去。
+    手机号只回给本人；花名册里没有它。
     """
     id: int
     username: str
+    display_name: str = ""
+    phone: str | None = None
+    avatar: str = ""
+    birthday: str = ""
+    hobbies: str = ""
+
+
+class UpdateProfileRequest(SQLModel):
+    """改个人资料。
+
+    每个字段都可选：只改提交了的那几个。`phone` 传空串会**解绑**（测试期
+    允许；正式环境如果要求必绑，前端不会给解绑入口）。
+    """
+    display_name: str | None = None
+    phone: str | None = None
+    avatar: str | None = None
+    birthday: str | None = None
+    hobbies: str | None = None
+
+
+class ChangePasswordRequest(SQLModel):
+    """改密码：要验证旧密码，否则拿到一台没锁屏的手机就能改掉。"""
+    old_password: str
+    new_password: str
 
 # ── 长期记忆（第五天 · B 块）──────────────────────────────────
 

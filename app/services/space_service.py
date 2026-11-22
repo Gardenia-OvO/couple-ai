@@ -1,15 +1,27 @@
 import secrets
+from datetime import date
 
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 
-from app.models import CoupleSpace, SpaceMember, Message, Conversation, User
+from app.ai import vector_store
+from app.models import CoupleSpace, SpaceMember, Message, Conversation, Memory, User
 from app.services.errors import (
+    AlreadyInFullSpace,
     ConversationNotFound,
     InvalidInviteCode,
+    InvalidProfile,
     NotSpaceMember,
+    SpaceFull,
     SpaceNotFound,
 )
+
+# 情侣空间是二人空间：满了就不再收人。前端的「邀请码」也按这个数隐藏。
+MAX_SPACE_MEMBERS = 2
+
+SPACE_NAME_RULE = "空间名称 1–30 个字符"
+DESCRIPTION_MAX = 200
+ANNIVERSARY_RULE = "纪念日格式应为 YYYY-MM-DD"
 
 def require_membership(session,*, user_id: int, space_id: int):
     """校验用户是不是这个空间的成员。不是就抛异常，是就返回那条成员记录。"""
@@ -159,10 +171,19 @@ def list_conversations(session, *, user_id: int, space_id: int) -> list[Conversa
     # ① 先过准入。注意这里不需要返回值——校验通过就够了
     require_membership(session, user_id=user_id, space_id=space_id)
 
-    # ② 再查。排序和 get_or_create_conversation 一字不差
+    # ② 再查。排序和 get_or_create_conversation 一字不差。
+    #
+    #    只列「有话的会话」：新会话在说第一句话之前只是一条占位记录，
+    #    出现在侧边栏历史里就是一条空条目。过滤放在服务层，所有客户端都受益，
+    #    也不依赖调用方记得「发完第一句再刷新」。
+    has_message = (
+        select(Message.id)
+        .where(Message.conversation_id == Conversation.id)
+        .exists()
+    )
     return session.exec(
         select(Conversation)
-        .where(Conversation.space_id == space_id)
+        .where(Conversation.space_id == space_id, has_message)
         .order_by(Conversation.updated_at.desc(), Conversation.id.desc())
     ).all()
 
@@ -251,12 +272,22 @@ def create_space(session, *, user_id: int, spacename: str) -> CoupleSpace:
     )
 
 
+def count_members(session, *, space_id: int) -> int:
+    """这个空间现在有几个人。二人空间的上限判断和界面上的「1/2」都用它。"""
+    return len(
+        session.exec(select(SpaceMember.id).where(SpaceMember.space_id == space_id)).all()
+    )
+
+
 def join_space(session, *, user_id: int, invite_code: str) -> tuple[CoupleSpace, bool]:
     """凭邀请码加入空间。返回 (空间, 是不是这次新加入的)。
 
-    约束：
+    约束（顺序就是用户会遇到的顺序）：
       - 码查不到 → raise InvalidInviteCode
       - **幂等**：已经是成员 → 直接返回 (空间, False)，不报错、不重复插
+      - 自己已经在一个满员空间里 → raise AlreadyInFullSpace
+        （必须先退出当前空间，再加别人的）
+      - 目标空间已经有两个人 → raise SpaceFull（情侣空间只坐两个人）
       - 新加入 → 建 SpaceMember(role="partner")，返回 (空间, True)
     """
     code = invite_code.strip().upper()
@@ -274,13 +305,32 @@ def join_space(session, *, user_id: int, invite_code: str) -> tuple[CoupleSpace,
     if already is not None:
         return space, False          # 幂等：第二次点「加入」不该报错
 
+    # 「自身所在空间内已经有两个人时，不能加入他人空间」：
+    # 一个人可以因为历史原因留着多个空间，但只要其中一个已经满员，
+    # 就不允许再往别的空间里加——否则界面上的「当前空间」会越滚越多。
+    my_memberships = session.exec(
+        select(SpaceMember).where(SpaceMember.user_id == user_id)
+    ).all()
+    for membership in my_memberships:
+        if count_members(session, space_id=membership.space_id) >= MAX_SPACE_MEMBERS:
+            raise AlreadyInFullSpace(
+                "你已经在一个满员的情侣空间里，先在「空间资料」退出当前空间再加入"
+            )
+
+    if count_members(session, space_id=space.id) >= MAX_SPACE_MEMBERS:
+        raise SpaceFull("这个空间已经有两个人了")
+
     session.add(SpaceMember(space_id=space.id, user_id=user_id, role="partner"))
     try:
+        # flush 之后再数一次：两个人同时点「加入」时，上面那次查询都看到「还有位置」，
+        # 只靠插入前的检查会双双成功。插入后如果实际人数超了，就回滚这一条。
+        session.flush()
+        if count_members(session, space_id=space.id) > MAX_SPACE_MEMBERS:
+            session.rollback()
+            raise SpaceFull("这个空间已经有两个人了")
         session.commit()
     except IntegrityError:
-        # 两个人同时点「加入」时，上面那次查询都看到「不在」，
-        # 于是都来插 —— 唯一约束会挡住第二条。这里把它也当作「已经在里面」处理，
-        # 结果仍然是幂等的。
+        # 同一个人同时点两次「加入」：唯一约束会挡住第二条。按幂等处理。
         session.rollback()
         return space, False
 
@@ -303,3 +353,94 @@ def list_members(session, *, user_id: int, space_id: int) -> list[tuple[SpaceMem
         .order_by(SpaceMember.joined_at, SpaceMember.id)
     ).all()
     return [(member, user) for member, user in rows]
+
+
+def leave_space(session, *, user_id: int, space_id: int) -> bool:
+    """退出当前空间。返回「这个空间是不是被删掉了」。
+
+    规则：
+      - 不是成员 → 403（NotSpaceMember），复用 require_membership
+      - 还有别人 → 只删自己那条成员关系，对话/记忆留给留下的人
+      - 最后一个人退出 → 空间和它的对话、消息、记忆一起删掉，
+        不留一个谁也进不去的空壳
+    """
+    member = require_membership(session, user_id=user_id, space_id=space_id)
+    space = session.get(CoupleSpace, space_id)
+
+    session.delete(member)
+    session.flush()          # 先把成员删掉，再数剩下几个人
+
+    if count_members(session, space_id=space_id) > 0:
+        session.commit()
+        return False
+
+    # 最后一个人：清掉这个空间的所有从属数据。顺序是「子表 → 父表」，
+    # 虽然 SQLite 默认不开外键，但换成 MySQL 之后这个顺序就是必须的。
+    for conversation in session.exec(
+        select(Conversation).where(Conversation.space_id == space_id)
+    ).all():
+        for message in session.exec(
+            select(Message).where(Message.conversation_id == conversation.id)
+        ).all():
+            session.delete(message)
+        session.delete(conversation)
+
+    for memory in session.exec(select(Memory).where(Memory.space_id == space_id)).all():
+        session.delete(memory)
+
+    session.delete(space)
+    session.commit()
+
+    # 向量索引是派生数据，删空间时也要清掉，否则被删空间的记忆 id 会一直留在
+    # Chroma 里。清失败不影响「空间已删」这个事实，下次重建索引也不会把它加回来。
+    try:
+        vector_store.replace_space(space_id, [])
+    except Exception:
+        pass
+    return True
+
+
+# ── 空间资料（情侣双方共享）────────────────────────────────────
+#
+# 空间资料不是某一个人的：纪念日、简介写在 CoupleSpace 上，两个人
+# 打开看到的是同一份。谁都能改——这是两个人的空间，不该只有创建者能编辑。
+
+def get_space(session, *, user_id: int, space_id: int) -> CoupleSpace:
+    """取一个空间，顺带过成员校验。不存在 404，不是成员 403。"""
+    require_membership(session, user_id=user_id, space_id=space_id)
+    return session.get(CoupleSpace, space_id)
+
+
+def update_space(session, *, user_id: int, space_id: int, changes: dict) -> CoupleSpace:
+    """改空间资料。只处理 `changes` 里出现的字段。
+
+    `payload.model_dump(exclude_unset=True)` 的语义：没提交的不动；
+    `anniversary` / `description` 传空串表示清空。
+    """
+    space = get_space(session, user_id=user_id, space_id=space_id)
+
+    if "spacename" in changes:
+        name = (changes["spacename"] or "").strip()
+        if not name or len(name) > 30:
+            raise InvalidProfile(SPACE_NAME_RULE)
+        space.spacename = name
+
+    if "anniversary" in changes:
+        value = (changes["anniversary"] or "").strip()
+        if value:
+            try:
+                date.fromisoformat(value)
+            except ValueError as exc:
+                raise InvalidProfile(ANNIVERSARY_RULE) from exc
+        space.anniversary = value
+
+    if "description" in changes:
+        text = (changes["description"] or "").strip()
+        if len(text) > DESCRIPTION_MAX:
+            raise InvalidProfile(f"空间简介最多 {DESCRIPTION_MAX} 个字符")
+        space.description = text
+
+    session.add(space)
+    session.commit()
+    session.refresh(space)
+    return space

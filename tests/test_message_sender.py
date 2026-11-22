@@ -122,7 +122,9 @@ def test_history_exposes_user_id(client, demo, session, monkeypatch):
 def test_me_returns_current_user(client, demo):
     body = client.get("/api/auth/me", headers=headers_for(demo, "ming")).json()
 
-    assert body == {"id": demo["ming"], "username": "ming"}
+    assert body["id"] == demo["ming"]
+    assert body["username"] == "ming"
+    assert body["display_name"] == "小明"
 
 
 def test_me_without_token_is_401(client):
@@ -133,7 +135,15 @@ def test_me_never_leaks_password_hash(client, demo):
     body = client.get("/api/auth/me", headers=headers_for(demo, "ming")).json()
 
     assert "password_hash" not in body
-    assert set(body) == {"id", "username"}
+    assert set(body) == {
+        "id",
+        "username",
+        "display_name",
+        "phone",
+        "avatar",
+        "birthday",
+        "hobbies",
+    }
 
 
 def test_me_after_user_is_gone_is_401(client, demo, session):

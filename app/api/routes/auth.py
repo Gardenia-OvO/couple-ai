@@ -18,11 +18,13 @@ from app.api.deps import current_user_id, get_secret
 from app.db import get_session
 from app.models import User
 from app.schemas import (
+    ChangePasswordRequest,
     LoginRequest,
     RefreshRequest,
     RegisterRequest,
     RegisterResponse,
     TokenResponse,
+    UpdateProfileRequest,
     UserOut,
 )
 from app.security import ACCESS_TOKEN_TTL, create_token
@@ -33,8 +35,26 @@ from app.services.auth_service import (
     revoke_refresh_token,
     rotate_refresh_token,
 )
+from app.services.profile_service import change_password, update_profile
 
 router = APIRouter(prefix="/auth", tags=["认证"])
+
+
+def _user_out(user: User) -> UserOut:
+    """把 User 表翻译成对外的资料形状。
+
+    显式挑字段，而不是 `UserOut.model_validate(user)`：以后表里再加
+    内部字段（密码哈希、登录计数之类）时，不会因为「忘了排除」漏出去。
+    """
+    return UserOut(
+        id=user.id,
+        username=user.username,
+        display_name=user.display_name or user.username,
+        phone=user.phone,
+        avatar=user.avatar or "",
+        birthday=user.birthday or "",
+        hobbies=user.hobbies or "",
+    )
 
 
 def _session_pair(session: Session, *, user: User, secret: bytes) -> TokenResponse:
@@ -48,7 +68,12 @@ def _session_pair(session: Session, *, user: User, secret: bytes) -> TokenRespon
 
 @router.post("/register", response_model=RegisterResponse, status_code=201, summary="注册")
 def register(payload: RegisterRequest, session: Session = Depends(get_session)) -> RegisterResponse:
-    user = register_user(session, username=payload.username, password=payload.password)
+    user = register_user(
+        session,
+        username=payload.username,
+        password=payload.password,
+        phone=payload.phone,
+    )
     # 显式挑字段：不返回 User 对象，免得 password_hash 跟着漏出去
     return RegisterResponse(id=user.id, username=user.username)
 
@@ -92,7 +117,7 @@ def logout(payload: RefreshRequest, session: Session = Depends(get_session)) -> 
     return Response(status_code=204)
 
 
-@router.get("/me", response_model=UserOut, summary="我是谁")
+@router.get("/me", response_model=UserOut, summary="我是谁 / 我的资料")
 def me(
     session: Session = Depends(get_session),
     user_id: int = Depends(current_user_id),
@@ -100,10 +125,55 @@ def me(
     """当前 token 对应的人。
 
     前端需要这个才分得清「我发的」和「Ta 发的」——token 里只有 user_id，
-    而屏幕上该显示的是 username。用户被删了但 token 还没过期时给 401，
-    让客户端回到登录页，而不是拿着一个指向空气的身份继续请求。
+    而屏幕上该显示的是 username。个人资料页也复用它，一次拿全所有字段。
+    用户被删了但 token 还没过期时给 401，让客户端回到登录页。
     """
     user = session.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=401, detail="登录已失效，请重新登录")
-    return UserOut(id=user.id, username=user.username)
+    return _user_out(user)
+
+
+@router.patch("/me", response_model=UserOut, summary="改个人资料")
+def patch_me(
+    payload: UpdateProfileRequest,
+    session: Session = Depends(get_session),
+    user_id: int = Depends(current_user_id),
+) -> UserOut:
+    """只改提交了的字段。
+
+    `exclude_unset=True` 是关键：PATCH 的语义是「没提到的别动」，
+    如果按 None 来判断，用户只改昵称也会把手机号、生日一起清空。
+    """
+    user = update_profile(
+        session,
+        user_id=user_id,
+        changes=payload.model_dump(exclude_unset=True),
+    )
+    return _user_out(user)
+
+
+@router.post(
+    "/password",
+    response_model=TokenResponse,
+    summary="改密码（作废其他设备，当前设备换一对新凭证）",
+)
+def change_my_password(
+    payload: ChangePasswordRequest,
+    session: Session = Depends(get_session),
+    user_id: int = Depends(current_user_id),
+    secret: bytes = Depends(get_secret),
+) -> TokenResponse:
+    """改密码后所有旧 refresh token 失效，再给当前设备发一对新的。
+
+    为什么响应要发新凭证：改密码会作废这条设备自己的 refresh token。
+    不发新的，用户 2 小时后 access 过期就会被踢回登录页——刚改完密码
+    就被登出，看起来像改坏了。
+    """
+    user = change_password(
+        session,
+        user_id=user_id,
+        old_password=payload.old_password,
+        new_password=payload.new_password,
+    )
+    return _session_pair(session, user=user, secret=secret)

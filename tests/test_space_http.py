@@ -12,7 +12,7 @@ from datetime import timedelta
 
 import pytest
 
-from app.models import Conversation, utcnow
+from app.models import Conversation, Message, User, utcnow
 from app.security import create_token
 
 from tests.helpers import TEST_SECRET, auth
@@ -20,6 +20,28 @@ from tests.helpers import TEST_SECRET, auth
 
 def token_of(demo, who: str) -> dict:
     return auth(create_token(demo[who], TEST_SECRET))
+
+
+def make_user(session, username: str) -> dict:
+    """造一个「还没加入任何空间」的用户，返回它的认证头。
+
+    空间满员规则上线后，demo 里的四个人都在满员空间里，
+    再拿他们测「加入」只会撞上 AlreadyInFullSpace。
+    """
+    user = User(username=username, display_name=username)
+    session.add(user)
+    session.commit()
+    session.refresh(user)
+    return auth(create_token(user.id, TEST_SECRET))
+
+
+def one_seat_space(client, demo) -> dict:
+    """建一个只有 ming 一人的空间（还差一个人）。"""
+    response = client.post(
+        "/api/spaces", json={"spacename": "还有一个位置"}, headers=token_of(demo, "ming")
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
 
 
 # ── GET /api/spaces ────────────────────────────────────────────
@@ -87,6 +109,15 @@ def test_space_conversations_sorted_and_isolated(client, demo, session):
     session.add_all([older, newer, other])
     session.commit()
 
+    # 列表只显示「有话的会话」：排序测试也得先把两边都聊上一句
+    session.add_all(
+        [
+            Message(conversation_id=older.id, role="user", content="昨天的"),
+            Message(conversation_id=newer.id, role="user", content="刚刚的"),
+        ]
+    )
+    session.commit()
+
     r = client.get(f"/api/spaces/{demo['space_a']}/conversations", headers=token_of(demo, "ming"))
 
     assert r.status_code == 200
@@ -119,21 +150,22 @@ def test_create_space_makes_creator_owner(client, demo):
 # ── POST /api/spaces/join ─────────────────────────────────────
 
 
-def test_join_is_idempotent(client, demo):
+def test_join_is_idempotent(client, demo, session):
     """第一次 201，第二次 200，成员表里不会多出一条。
 
     这个「201 / 200」的判断只在路由层（服务层返回的是 bool），
     所以脚本永远看不到它——它在 HTTP 场景里才会被触发：用户点了两下「加入」。
     """
-    headers = token_of(demo, "gang")
-    first = client.post("/api/spaces/join", json={"invite_code": "AAA111"}, headers=headers)
-    second = client.post("/api/spaces/join", json={"invite_code": "AAA111"}, headers=headers)
+    space = one_seat_space(client, demo)
+    headers = make_user(session, "newbie")
+    first = client.post("/api/spaces/join", json={"invite_code": space["invite_code"]}, headers=headers)
+    second = client.post("/api/spaces/join", json={"invite_code": space["invite_code"]}, headers=headers)
 
     assert (first.status_code, second.status_code) == (201, 200)
-    assert first.json()["id"] == second.json()["id"] == demo["space_a"]
+    assert first.json()["id"] == second.json()["id"] == space["id"]
 
-    roster = client.get(f"/api/spaces/{demo['space_a']}/members", headers=headers).json()
-    assert [m["username"] for m in roster] == ["ming", "hong", "gang"]
+    roster = client.get(f"/api/spaces/{space['id']}/members", headers=headers).json()
+    assert [m["username"] for m in roster] == ["ming", "newbie"]
 
 
 def test_join_with_invalid_code_404(client, demo):
@@ -161,26 +193,32 @@ def test_invite_code_is_human_readable(client, demo):
     assert not set(code) & set("0O1I")
 
 
-def test_joiner_becomes_partner(client, demo):
+def test_joiner_becomes_partner(client, demo, session):
     """新加入的人是 partner，不是 owner。
 
     注意 demo 夹具建成员时没传 role，默认是 owner —— 所以这里只断言
     "这次加入的那个人"的角色，不去断言整个花名册。
     """
-    client.post("/api/spaces/join", json={"invite_code": "AAA111"}, headers=token_of(demo, "gang"))
+    space = one_seat_space(client, demo)
+    headers = make_user(session, "newbie")
+    client.post("/api/spaces/join", json={"invite_code": space["invite_code"]}, headers=headers)
 
-    roster = client.get(f"/api/spaces/{demo['space_a']}/members", headers=token_of(demo, "ming")).json()
+    roster = client.get(f"/api/spaces/{space['id']}/members", headers=token_of(demo, "ming")).json()
     roles = {m["username"]: m["role"] for m in roster}
 
-    assert roles["gang"] == "partner"
+    assert roles["newbie"] == "partner"
 
 
-def test_join_code_is_case_insensitive(client, demo):
+def test_join_code_is_case_insensitive(client, demo, session):
     """码是手输的，用户不会关心大小写：小写也能进，而且进的是同一个空间。"""
-    r = client.post("/api/spaces/join", json={"invite_code": "aaa111"}, headers=token_of(demo, "gang"))
+    space = one_seat_space(client, demo)
+    headers = make_user(session, "newbie")
+    r = client.post(
+        "/api/spaces/join", json={"invite_code": space["invite_code"].lower()}, headers=headers
+    )
 
     assert r.status_code == 201
-    assert r.json()["id"] == demo["space_a"]
+    assert r.json()["id"] == space["id"]
 
 
 def test_members_403_for_outsider(client, demo):

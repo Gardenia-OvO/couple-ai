@@ -67,15 +67,61 @@ def main() -> int:
     me_a = call("GET", "/api/auth/me", token=token_a).json()
     me_b = call("GET", "/api/auth/me", token=token_b).json()
     check(me_a["username"] == MING and me_b["username"] == HONG, "/auth/me 各自返回自己")
-    check(set(me_a) == {"id", "username"}, "/auth/me 不泄露 password_hash")
+    check(
+        set(me_a) == {"id", "username", "display_name", "phone", "avatar", "birthday", "hobbies"},
+        "/auth/me 返回资料字段，但不泄露 password_hash",
+    )
 
     # ── 空间：A 建、B 凭邀请码加入 ─────────────────────────────
     space = call("POST", "/api/spaces", token=token_a, json={"spacename": "冒烟情侣空间"}).json()
     r = call("POST", "/api/spaces/join", token=token_b, json={"invite_code": space["invite_code"]})
     check(r.status_code == 201 and r.json()["id"] == space["id"], "B 凭邀请码加入同一个空间")
 
+    # ── 资料：个人资料各自改，空间资料双方共享 ─────────────────
+    phone_a = f"139{STAMP[-8:]}"
+    r = call(
+        "PATCH",
+        "/api/auth/me",
+        token=token_a,
+        json={
+            "display_name": "冒烟阿明",
+            "phone": phone_a,
+            "birthday": "2000-03-02",
+            "hobbies": "摄影、散步",
+        },
+    )
+    check(r.status_code == 200 and r.json()["phone"] == phone_a, "A 绑定手机号并改资料")
+    r = call(
+        "PATCH",
+        "/api/auth/me",
+        token=token_b,
+        json={"display_name": "冒烟小红", "birthday": "2001-05-20", "hobbies": "画画"},
+    )
+    check(r.status_code == 200 and r.json()["display_name"] == "冒烟小红", "B 改自己的资料")
+
+    r = call(
+        "PATCH",
+        f"/api/spaces/{space['id']}",
+        token=token_b,
+        json={"anniversary": "2024-03-02", "description": "一起把日子过成喜欢的样子。"},
+    )
+    check(r.status_code == 200, "B 能改空间资料（不是只有创建者能改）")
+    shared = call("GET", f"/api/spaces/{space['id']}", token=token_a).json()
+    check(
+        shared["anniversary"] == "2024-03-02" and shared["description"].startswith("一起"),
+        "A 看到 B 改的空间资料（双方共享同一份）",
+    )
+
     members = call("GET", f"/api/spaces/{space['id']}/members", token=token_b).json()
     check({one["username"] for one in members} == {MING, HONG}, "花名册里两个人都在")
+    check(
+        {one["display_name"] for one in members} == {"冒烟阿明", "冒烟小红"},
+        "花名册带双方昵称（空间资料卡片要用）",
+    )
+    check(
+        all("phone" not in one for one in members),
+        "花名册不带手机号（同处一个空间不代表手机号互相可见）",
+    )
 
     # ── 会话：A 新建、B 也能看到（会话是空间级的）────────────────
     travel = call(
@@ -84,7 +130,7 @@ def main() -> int:
     titles = [one["title"] for one in call(
         "GET", f"/api/spaces/{space['id']}/conversations", token=token_b
     ).json()]
-    check("旅行计划" in titles, "新会话对另一个人也可见")
+    check("旅行计划" not in titles, "刚建、还没说话的会话不进历史")
 
     # ── 发消息：真模型一次，验发送者 ──────────────────────────
     r = call(
@@ -94,6 +140,11 @@ def main() -> int:
         json={"content": "我叫小明，记住我不吃香菜", "conversation_id": travel["id"]},
     )
     check(r.status_code == 200 and r.json()["answer"], "A 在指定会话里问了一句（真模型）")
+
+    titles = [one["title"] for one in call(
+        "GET", f"/api/spaces/{space['id']}/conversations", token=token_b
+    ).json()]
+    check("旅行计划" in titles, "说过第一句之后，会话对另一个人可见")
 
     page = call(
         "GET", f"/api/conversations/{travel['id']}/messages?limit=50", token=token_b
@@ -186,6 +237,19 @@ def main() -> int:
     check(r.status_code == 400 and r.json()["error"] == "InvalidUsername", "带空格的用户名 400")
     r = call("POST", "/api/auth/register", json={"username": f"中文_{STAMP}", "password": PASSWORD})
     check(r.status_code == 201, "中文 + 下划线的用户名可以注册")
+
+    # ── 二人空间的上限 ────────────────────────────────────────
+    token_c = register_and_login(f"smoke_c_{STAMP}")
+    r = call(
+        "POST",
+        "/api/spaces/join",
+        token=token_c,
+        json={"invite_code": space["invite_code"]},
+    )
+    check(
+        r.status_code == 409 and r.json()["error"] == "SpaceFull",
+        "第三个人进不了已经满员的情侣空间",
+    )
 
     print(f"\n全部通过：{passed} 项检查（{API}）")
     return 0

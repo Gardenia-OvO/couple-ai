@@ -16,14 +16,18 @@ from app.schemas import (
     JoinSpaceRequest,
     MemberOut,
     SpaceOut,
+    UpdateSpaceRequest,
 )
 from app.services.space_service import (
     create_conversation,
     create_space,
+    get_space,
     join_space,
+    leave_space,
     list_conversations,
     list_members,
     list_my_spaces,
+    update_space,
 )
 
 router = APIRouter(prefix="/spaces", tags=["空间"])
@@ -99,6 +103,44 @@ def join(
     return SpaceOut.model_validate(space)
 
 
+@router.get("/{space_id}", response_model=SpaceOut, summary="空间资料（双方可见）")
+def space_profile(
+    space_id: int,
+    session: Session = Depends(get_session),
+    user_id: int = Depends(current_user_id),
+) -> SpaceOut:
+    """空间资料是共享的：谁的 token 都读到同一份。非成员 403。"""
+    space = get_space(session, user_id=user_id, space_id=space_id)
+    return SpaceOut.model_validate(space)
+
+
+@router.patch("/{space_id}", response_model=SpaceOut, summary="改空间资料（双方都能改）")
+def patch_space_profile(
+    space_id: int,
+    payload: UpdateSpaceRequest,
+    session: Session = Depends(get_session),
+    user_id: int = Depends(current_user_id),
+) -> SpaceOut:
+    space = update_space(
+        session,
+        user_id=user_id,
+        space_id=space_id,
+        changes=payload.model_dump(exclude_unset=True),
+    )
+    return SpaceOut.model_validate(space)
+
+
+@router.post("/{space_id}/leave", status_code=204, summary="退出当前空间")
+def leave(
+    space_id: int,
+    session: Session = Depends(get_session),
+    user_id: int = Depends(current_user_id),
+) -> Response:
+    """退出空间。最后一个人退出时，空间和它的对话/记忆一起删掉。"""
+    leave_space(session, user_id=user_id, space_id=space_id)
+    return Response(status_code=204)
+
+
 @router.get("/{space_id}/members", response_model=list[MemberOut], summary="空间成员")
 def space_members(
     space_id: int,
@@ -110,6 +152,10 @@ def space_members(
         MemberOut(
             user_id=user.id,
             username=user.username,
+            display_name=user.display_name or user.username,
+            avatar=user.avatar or "",
+            birthday=user.birthday or "",
+            hobbies=user.hobbies or "",
             role=member.role,
             joined_at=member.joined_at,
         )

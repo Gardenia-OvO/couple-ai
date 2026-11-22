@@ -37,16 +37,23 @@ from app.api.routes.memories import router as memories_router
 from app.api.routes.spaces import router as spaces_router
 from app.db import init_db
 from app.services.errors import (
+    AlreadyInFullSpace,
     ConversationNotFound,
     MemoryNotFound,
     NotMemoryOwner,
+    InvalidCurrentPassword,
     InvalidInviteCode,
     InvalidCredentials,
     InvalidPassword,
+    InvalidPhone,
+    InvalidProfile,
     InvalidRefreshToken,
     InvalidUsername,
     NotSpaceMember,
+    PhoneAlreadyBound,
+    SpaceFull,
     SpaceNotFound,
+    UserNotFound,
     UsernameAlreadyExist,
 )
 
@@ -124,6 +131,19 @@ def _not_space_member(request, exc):
     return JSONResponse(status_code=403, content={"error": "NotSpaceMember", "detail": str(exc)})
 
 
+@app.exception_handler(SpaceFull)
+def _space_full(request, exc):
+    # 409：目标空间已经两个人了，是「状态冲突」，不是格式错误
+    return JSONResponse(status_code=409, content={"error": "SpaceFull", "detail": str(exc)})
+
+
+@app.exception_handler(AlreadyInFullSpace)
+def _already_in_full_space(request, exc):
+    return JSONResponse(
+        status_code=409, content={"error": "AlreadyInFullSpace", "detail": str(exc)}
+    )
+
+
 @app.exception_handler(MemoryNotFound)
 def _memory_not_found(request, exc):
     return JSONResponse(status_code=404, content={"error": "MemoryNotFound", "detail": str(exc)})
@@ -147,6 +167,35 @@ def _invalid_password(request, exc):
 @app.exception_handler(InvalidUsername)
 def _invalid_username(request, exc):
     return JSONResponse(status_code=400, content={"error": "InvalidUsername", "detail": str(exc)})
+
+
+@app.exception_handler(InvalidPhone)
+def _invalid_phone(request, exc):
+    return JSONResponse(status_code=400, content={"error": "InvalidPhone", "detail": str(exc)})
+
+
+@app.exception_handler(PhoneAlreadyBound)
+def _phone_bound(request, exc):
+    return JSONResponse(status_code=409, content={"error": "PhoneAlreadyBound", "detail": str(exc)})
+
+
+@app.exception_handler(InvalidProfile)
+def _invalid_profile(request, exc):
+    return JSONResponse(status_code=400, content={"error": "InvalidProfile", "detail": str(exc)})
+
+
+@app.exception_handler(InvalidCurrentPassword)
+def _invalid_current_password(request, exc):
+    # 400 而不是 401：token 是有效的，错的是表单里那个旧密码。
+    # 回 401 会让前端以为登录失效，直接把人踢回登录页。
+    return JSONResponse(
+        status_code=400, content={"error": "InvalidCurrentPassword", "detail": str(exc)}
+    )
+
+
+@app.exception_handler(UserNotFound)
+def _user_not_found(request, exc):
+    return JSONResponse(status_code=401, content={"error": "UserNotFound", "detail": str(exc)})
 
 
 @app.exception_handler(InvalidRefreshToken)
