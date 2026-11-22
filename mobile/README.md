@@ -138,3 +138,41 @@ cd android && ./gradlew assembleDebug
 - 想停模拟器：关它的窗口，或 `adb emu kill`。
 - PyCharm 不像 Android Studio 那样有 Device Manager，**没法把模拟器嵌进 IDE 面板里**。
 - 脚本里的 `adb` / `gradle` / `java` 全用绝对路径，所以不依赖 PyCharm 的 PATH 配置。
+
+## 真机 + 电脑键盘（推荐日常用这个）
+
+模拟器有虚拟化的坑（M1 上 Vulkan 渲染会崩），日常迭代更推荐**真机 + scrcpy 投屏**：
+手机上跑真系统，电脑上看到手机画面、用电脑的键盘鼠标操作。
+
+### 一次性准备
+
+1. 手机：设置 → 关于手机 → 连点「版本号」7 次 → 打开开发者选项
+2. 手机：开发者选项 → 打开「USB 调试」
+3. 数据线连电脑，手机上弹「允许 USB 调试吗」→ 允许
+4. 电脑装 scrcpy：`brew install scrcpy`（已装）
+
+### 每次迭代
+
+```bash
+# 一个终端：投屏（手机画面出现在电脑窗口）
+./mobile/scripts/mirror-phone.sh
+
+# 改完代码：打包 → 覆盖安装 → 启动（会挑真机，并自动用它 DHCP 到的后端地址）
+TARGET=phone ./mobile/scripts/dev-android.sh
+```
+
+两个脚本的分工：
+
+| 脚本 | 作用 |
+| :--- | :--- |
+| `mirror-phone.sh` | 把手机屏幕投到电脑；键盘鼠标直接操作手机 |
+| `dev-android.sh` | 打包 + `adb install -r` + 启动；`TARGET=phone/emulator/auto` 选设备 |
+
+**真机上后端地址是电脑的局域网 IP**（脚本自动取 `ipconfig getifaddr en0`），所以手机要和电脑在同一个 WiFi。
+App 登录页底部那行「服务器」也可以手改——换 WiFi 后 IP 变了，改那里即可，不用重新打包。
+
+### 中文字怎么输入
+
+- 英文/数字：直接敲电脑键盘
+- 中文：**在电脑上复制 → 点投屏窗口 → `Ctrl+V`**（scrcpy 会把剪贴板内容粘贴进手机输入框）
+- 手机自己的输入法也能用，用鼠标点投屏窗口里的软键盘即可
