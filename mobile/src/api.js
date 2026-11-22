@@ -52,19 +52,13 @@ async function request(path, { method = "GET", body, auth = true } = {}) {
 }
 
 export const api = {
-  /** 注册；用户名已存在（409）视为成功——同一个账号第二次进来不该报错 */
+  /** 注册。用户名已存在时后端回 409，交给界面去提示「改名或直接登录」 */
   async register(username, password) {
-    try {
-      await request("/api/auth/register", {
-        method: "POST",
-        body: { username, password },
-        auth: false,
-      });
-    } catch (failure) {
-      // 按状态码判断，不按文案：这一行以前写的是 message.includes("AlreadyExist")，
-      // 而后端返回的 message 是中文 detail，于是「第二次登录」直接被当成错误吞掉。
-      if (failure.status !== 409) throw failure;
-    }
+    await request("/api/auth/register", {
+      method: "POST",
+      body: { username, password },
+      auth: false,
+    });
   },
 
   async login(username, password) {

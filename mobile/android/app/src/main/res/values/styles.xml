@@ -13,6 +13,8 @@
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
         <item name="android:background">@null</item>
+        <!-- 浅色界面 + 深色状态栏图标：不然白色图标压在近白底上，等于消失 -->
+        <item name="android:windowLightStatusBar">true</item>
     </style>
 
 

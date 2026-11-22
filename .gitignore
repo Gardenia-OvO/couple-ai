@@ -2,6 +2,7 @@
 .env
 __pycache__/
 *.pyc
+.DS_Store
 .idea/
 *.db
 .pytest_cache/
