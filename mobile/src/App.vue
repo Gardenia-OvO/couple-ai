@@ -1,7 +1,7 @@
 <!-- 移动端第一版：登录 → 建/加入空间 → 看历史 → 发消息 → 看着回答一个字一个字长出来。 -->
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from "vue";
-import { api, streamChat } from "./api.js";
+import { api, getApiBase, setApiBase, streamChat } from "./api.js";
 import { renderMarkdown } from "./markdown.js";
 
 const token = ref(localStorage.getItem("token") || "");
@@ -26,6 +26,22 @@ const error = ref("");
 const scroller = ref(null);
 
 const tailLength = computed(() => messages.value.at(-1)?.content.length ?? 0);
+
+// 打包成 App 之后没有「同源」这个概念了（页面在 https://localhost），
+// 必须告诉它后端在哪儿。默认用打包时注入的地址，也可以在界面里改，
+// 这样换个 WiFi、IP 变了，不用重新打包。
+const isPackaged = typeof window !== "undefined" && !!window.Capacitor;
+const serverLabel = ref(getApiBase() || location.origin);
+
+function editServer() {
+  const next = window.prompt(
+    "后端地址（这台手机要能访问到）",
+    getApiBase() || "http://192.168.31.11:8000",
+  );
+  if (next === null) return;
+  setApiBase(next);
+  location.reload();
+}
 
 async function enter() {
   error.value = "";
@@ -184,6 +200,9 @@ onMounted(async () => {
         {{ busy ? "连接中…" : "进入" }}
       </button>
       <p class="hint">第一次用会自动注册；之后用同样的用户名密码登录。</p>
+      <button v-if="isPackaged" class="link server" @click="editServer">
+        服务器：{{ serverLabel }}（点一下改）
+      </button>
       <p v-if="error" class="error">{{ error }}</p>
     </section>
 
@@ -294,6 +313,7 @@ button {
 }
 button:disabled { opacity: .45; }
 button.link { background: none; border: none; color: var(--muted); font-weight: 400; padding: 4px; }
+button.server { font-size: 12px; text-align: left; word-break: break-all; }
 
 .chat { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
 

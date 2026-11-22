@@ -67,8 +67,14 @@ app = FastAPI(title="Couple AI", version="0.2.0", lifespan=lifespan)
 # 为什么用正则而不是穷举：手机要访问的是电脑的**局域网地址**（192.168.x.x），
 # 这个地址随网络环境变（换 WiFi 就变），写死一个会在第二天失效。
 # 部署时用 CORS_ORIGINS 环境变量把允许的来源收紧成真实域名。
+# 允许三种来源：
+#   · 浏览器开发（http://localhost:5173、http://192.168.x.x:5173）
+#   · 打包后的 App：Android WebView 是 https://localhost，iOS 是 capacitor://localhost
+#     它们的 Origin 既不是 http、也没有端口，漏掉就会「App 里请求全被拦」
 _DEV_ORIGIN_REGEX = (
-    r"http://(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3})(:\d+)?"
+    r"(https?|capacitor)://"
+    r"(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3})"
+    r"(:\d+)?"
 )
 _EXTRA_ORIGINS = [one.strip() for one in os.getenv("CORS_ORIGINS", "").split(",") if one.strip()]
 

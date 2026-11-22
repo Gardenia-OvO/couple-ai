@@ -11,7 +11,18 @@
 
 import { createSSEParser } from "./sse.js";
 
-export const API_BASE = import.meta.env.VITE_API_BASE ?? "";
+const STORAGE_KEY = "apiBase";
+
+/** 后端地址优先级：手填的（存本地） > 打包时的环境变量 > 同源 */
+export function getApiBase() {
+  return localStorage.getItem(STORAGE_KEY) || import.meta.env.VITE_API_BASE || "";
+}
+
+export function setApiBase(value) {
+  const trimmed = String(value || "").trim().replace(/\/+$/, "");
+  if (trimmed) localStorage.setItem(STORAGE_KEY, trimmed);
+  else localStorage.removeItem(STORAGE_KEY);
+}
 
 function token() {
   return localStorage.getItem("token") || "";
@@ -21,7 +32,7 @@ async function request(path, { method = "GET", body, auth = true } = {}) {
   const headers = { "Content-Type": "application/json" };
   if (auth && token()) headers.Authorization = `Bearer ${token()}`;
 
-  const response = await fetch(API_BASE + path, {
+  const response = await fetch(getApiBase() + path, {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -104,7 +115,7 @@ export const api = {
  *   onError  → {"error": "..."}   中途失败，已拼的半句要丢掉
  */
 export async function streamChat(spaceId, content, handlers) {
-  const response = await fetch(`${API_BASE}/api/spaces/${spaceId}/chat/stream`, {
+  const response = await fetch(`${getApiBase()}/api/spaces/${spaceId}/chat/stream`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",

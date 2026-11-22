@@ -75,3 +75,16 @@ def test_streaming_endpoint_is_also_allowed(client, demo, monkeypatch):
 
     assert response.status_code == 200
     assert response.headers["access-control-allow-origin"] == LAN
+
+
+def test_packaged_app_origins_are_allowed(client):
+    """打包后的 App 里页面不是 http：Android 是 https://localhost，iOS 是 capacitor://localhost。
+
+    这两个 Origin 都没有端口、协议也不一样，正则漏掉它们的话，
+    **装到手机上的包里每一个请求都会被浏览器内核拦掉**，而后端日志一片干净。
+    """
+    for origin in ("https://localhost", "capacitor://localhost"):
+        response = client.get("/api/spaces", headers={"Origin": origin})
+
+        assert response.status_code == 401
+        assert response.headers["access-control-allow-origin"] == origin

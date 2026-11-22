@@ -1,0 +1,8 @@
+{
+  "appId": "ai.couple.app",
+  "appName": "Couple AI",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "http"
+  }
+}

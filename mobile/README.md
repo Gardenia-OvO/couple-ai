@@ -84,3 +84,32 @@ API=http://192.168.31.11:8000 node scripts/smoke.mjs   # 换成局域网地址
 
 token 目前存在 `localStorage`，这对「自己和对象用」够用；如果以后放开给陌生人用，
 要换成 httpOnly cookie 或加 CSP。
+
+## 打包成 Android 安装包（APK）
+
+前提（一次性）：JDK 21 + Android SDK。
+
+```bash
+# 1. 打包网页产物，并把后端地址写进去（打包后没有 Vite 代理，必须给绝对地址）
+VITE_API_BASE=http://<电脑局域网 IP>:8000 pnpm build
+
+# 2. 同步到 Android 工程
+npx cap sync android
+
+# 3. 出 debug 包（debug 包自带签名，可以直接装）
+cd android && ./gradlew assembleDebug
+# → android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+装到手机上：把这个 `app-debug.apk` 传过去，点开允许「未知来源」安装即可。
+
+**几个容易踩的坑**：
+
+| 坑 | 现象 | 处理 |
+| :--- | :--- | :--- |
+| 页面在 `https://localhost`，接口是 `http://` | 请求被「混合内容」拦掉，App 里一片空白 | `capacitor.config.json` 里把 `server.androidScheme` 设成 `http`（本项目已设） |
+| Android 9+ 默认禁明文 http | 接口连不上 | `AndroidManifest.xml` 里 `android:usesCleartextTraffic="true"`（本项目已加） |
+| CORS 只放行了 `http://` | App 里请求全被拦，后端日志干净 | 后端正则已扩到 `https://localhost` 和 `capacitor://localhost` |
+| 换了 WiFi，局域网 IP 变了 | 装好的包突然连不上 | App 登录页有「服务器：…（点一下改）」，改完刷新，不用重新打包 |
+
+> 这几条不是「理论上可能」——每一条都会表现成「装上了但打不开/一直转圈」，而日志里什么都看不到。
