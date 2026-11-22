@@ -63,6 +63,16 @@ export const api = {
   createSpace(spacename) {
     return request("/api/spaces", { method: "POST", body: { spacename } });
   },
+
+  /** 这个空间里的会话，按最近更新排（第一个就是「接着聊」的那个） */
+  conversations(spaceId) {
+    return request(`/api/spaces/${spaceId}/conversations`);
+  },
+
+  /** 一页消息。后端最多给 100 条，按 id 升序（老 → 新） */
+  messages(conversationId, limit = 50) {
+    return request(`/api/conversations/${conversationId}/messages?limit=${limit}`);
+  },
 };
 
 /**
