@@ -15,7 +15,9 @@ const STORAGE_KEY = "apiBase";
 
 /** 后端地址优先级：手填的（存本地） > 打包时的环境变量 > 同源 */
 export function getApiBase() {
-  return localStorage.getItem(STORAGE_KEY) || import.meta.env.VITE_API_BASE || "";
+  // `import.meta.env` 是 Vite 注入的，用 node --test 直接跑这个文件时并不存在，
+  // 所以要可选链——少了它，单测连「发请求」那一步都走不到。
+  return localStorage.getItem(STORAGE_KEY) || import.meta.env?.VITE_API_BASE || "";
 }
 
 export function setApiBase(value) {
@@ -71,6 +73,16 @@ export const api = {
     return data.token;
   },
 
+  /**
+   * 「我是谁」。前端靠它把消息分成「我说的」和「Ta 说的」。
+   *
+   * 为什么不在登录时顺便存下来：token 24 小时后才过期，但用户可能换账号、
+   * 换空间；每次进页面问一次后端，永远不会和 token 里的身份对不上。
+   */
+  me() {
+    return request("/api/auth/me");
+  },
+
   mySpaces() {
     return request("/api/spaces");
   },
@@ -87,14 +99,57 @@ export const api = {
     });
   },
 
+  /** 花名册：把消息里的 user_id 翻成 username 用的 */
+  members(spaceId) {
+    return request(`/api/spaces/${spaceId}/members`);
+  },
+
   /** 这个空间里的会话，按最近更新排（第一个就是「接着聊」的那个） */
   conversations(spaceId) {
     return request(`/api/spaces/${spaceId}/conversations`);
   },
 
-  /** 一页消息。后端最多给 100 条，按 id 升序（老 → 新） */
-  messages(conversationId, limit = 50) {
-    return request(`/api/conversations/${conversationId}/messages?limit=${limit}`);
+  /** 新开一个会话。标题留空，第一句话会补上 */
+  createConversation(spaceId, title = "") {
+    return request(`/api/spaces/${spaceId}/conversations`, {
+      method: "POST",
+      body: { title },
+    });
+  },
+
+  /**
+   * 一页消息。后端最多给 100 条，按 id 升序（老 → 新）。
+   *
+   * `offset` 是「从第几条开始」，配合 `has_more` 就能往上翻历史：
+   * 已经显示了 50 条，再要 offset=50 的一页，就是更早的那 50 条。
+   */
+  messages(conversationId, limit = 50, offset = 0) {
+    const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    return request(`/api/conversations/${conversationId}/messages?${query}`);
+  },
+
+  // ── 长期记忆：看、记、删 ──────────────────────────────────
+  //
+  // 记忆是**空间级**的：小红记下的忌口，小明问晚饭时也该用上。
+  // 所以路径里是 space_id，不是 user_id。
+
+  memories(spaceId) {
+    return request(`/api/spaces/${spaceId}/memories`);
+  },
+
+  addMemory(spaceId, content, category = "其他") {
+    return request(`/api/spaces/${spaceId}/memories`, {
+      method: "POST",
+      body: { content, category },
+    });
+  },
+
+  /**
+   * 删一条。**只有记录者能删**——后端对「同空间但不是你记的」也回 403，
+   * 前端这边的按钮只是提前把这条规则显示出来，不是权限本身。
+   */
+  deleteMemory(memoryId) {
+    return request(`/api/memories/${memoryId}`, { method: "DELETE" });
   },
 };
 
@@ -107,19 +162,38 @@ export const api = {
  *   onPing   → : ping             心跳，证明连接没死
  *   onDone   → {"done": true}     整轮成功且已落库
  *   onError  → {"error": "..."}   中途失败，已拼的半句要丢掉
+ *
+ * `conversationId` 传了就是「写进这个会话」，不传是「写进最近那个」。
+ * 前端有会话列表之后必须传：否则用户切到旧会话、发出的新消息会被后端
+ * 「最近活跃」的规则带进另一个会话。
  */
-export async function streamChat(spaceId, content, handlers) {
+export async function streamChat(spaceId, content, handlers, conversationId = null) {
+  const body = { content };
+  if (conversationId != null) body.conversation_id = conversationId;
+
   const response = await fetch(`${getApiBase()}/api/spaces/${spaceId}/chat/stream`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${token()}`,
     },
-    body: JSON.stringify({ content }),
+    body: JSON.stringify(body),
   });
 
   if (!response.ok) {
-    throw new Error(`HTTP ${response.status}：${await response.text()}`);
+    // 后端在开流之前拒绝的（404 会话不存在 / 403 不是成员）是普通 JSON，
+    // 这里要把它解出来给界面看，而不是显示一整段 {"error":...}
+    const text = await response.text();
+    let detail = text;
+    try {
+      const data = JSON.parse(text);
+      detail = data?.detail || data?.error || text;
+    } catch {
+      // 不是 JSON 就原样给出去
+    }
+    const failure = new Error(detail || `HTTP ${response.status}`);
+    failure.status = response.status;
+    throw failure;
   }
   if (!response.body) {
     // Safari 16.4 之前没有 ReadableStream，只能一次给完，流式会退化成「等」

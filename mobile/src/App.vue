@@ -1,8 +1,10 @@
-<!-- 移动端：登录 / 注册 → 建或加入空间 → 看历史 → 流式对话。 -->
+<!-- 移动端：登录 / 注册 → 建或加入空间 → 聊天（流式）→ 记忆管理。 -->
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { api, getApiBase, setApiBase, streamChat } from "./api.js";
 import { renderMarkdown } from "./markdown.js";
+import { isMine, senderLabel } from "./labels.js";
+import MemoryView from "./MemoryView.vue";
 
 const token = ref(localStorage.getItem("token") || "");
 const username = ref(localStorage.getItem("username") || "");
@@ -29,6 +31,20 @@ const registerInviteCode = ref("");  // 注册表单里的可选项：填了就�
 const otherInviteCode = ref("");     // 已经在空间里时，再加入/切换到另一个空间
 const joinError = ref("");           // 加入空间失败只提示在这一小块，不污染对话区
 const copied = ref(false);
+
+// 这一页有两个「页面」：聊天和记忆。不是路由（单页应用里两行 v-if 就够），
+// 状态也不共享——记忆页自己拉数据、自己管错误。
+const page = ref("chat");
+
+// 我是谁。消息里带的是 user_id，界面上要显示「我 / Ta」就得把它翻过来。
+const me = ref(null);
+const members = ref([]);             // 花名册，把 user_id 翻成 username
+
+// 会话：同一个空间可以有好几个话题（日常 / 旅行），列表按最近活跃排
+const conversations = ref([]);
+const conversationId = ref(null);
+const hasMore = ref(false);          // 上面还有更早的消息
+const loadingOlder = ref(false);
 
 const messages = ref([]);
 const input = ref("");
@@ -61,6 +77,12 @@ function switchMode(next) {
 async function refreshSpaces() {
   spaces.value = await api.mySpaces();
   return spaces.value;
+}
+
+async function refreshMe() {
+  // 拿 id 和 username：没有它，两个人的消息在界面上分不出谁是谁
+  me.value = await api.me();
+  return me.value;
 }
 
 async function submitAuth() {
@@ -96,6 +118,7 @@ async function submitAuth() {
     }
 
     await refreshSpaces();
+    await refreshMe();
     space.value = joined ?? spaces.value[0] ?? null;
     await loadHistory();
   } catch (e) {
@@ -186,19 +209,108 @@ async function copyInvite() {
   }
 }
 
+/** 后端的一条消息 → 界面上的一个气泡 */
+function toBubble(row) {
+  return {
+    role: row.role,
+    content: row.content,
+    userId: row.user_id ?? null,   // 旧数据没有发送者：留 null，界面不猜
+    streaming: false,
+  };
+}
+
+function whoOf(message) {
+  return senderLabel(message, me.value?.id, members.value);
+}
+
+/**
+ * 载入当前空间的会话列表和最近一页消息。
+ *
+ * 会话是**空间级**的：两个人聊的是同一个会话。所以这里不按人过滤，
+ * 只是把「当前选中的会话」在列表里找回来——找不到（比如刚切了空间）
+ * 就退回到最近活跃的那个。
+ */
 async function loadHistory() {
   if (!space.value) {
     messages.value = [];
+    conversations.value = [];
+    members.value = [];
+    conversationId.value = null;
+    hasMore.value = false;
     return;
   }
-  const conversations = await api.conversations(space.value.id);
-  if (!conversations.length) {
+
+  // 花名册要每次都拉：两个人可能刚加进来，也可能有一个被移出
+  [conversations.value, members.value] = await Promise.all([
+    api.conversations(space.value.id),
+    api.members(space.value.id),
+  ]);
+
+  if (!conversations.value.length) {
+    conversationId.value = null;
     messages.value = [];
+    hasMore.value = false;
     return;
   }
-  // 会话是**空间级**的：两个人聊的是同一个会话
-  const page = await api.messages(conversations[0].id, 50);
-  messages.value = page.items.map((m) => ({ role: m.role, content: m.content, streaming: false }));
+
+  const kept = conversations.value.find((one) => one.id === conversationId.value);
+  conversationId.value = kept?.id ?? conversations.value[0].id;
+
+  const firstPage = await api.messages(conversationId.value, 50, 0);
+  messages.value = firstPage.items.map(toBubble);
+  hasMore.value = firstPage.has_more;
+}
+
+/** 切到另一个会话：只换这一块，不动空间和花名册 */
+async function openConversation(id) {
+  const next = Number(id);
+  if (!next || next === conversationId.value) return;
+  error.value = "";
+  conversationId.value = next;
+  messages.value = [];
+  hasMore.value = false;
+  const firstPage = await api.messages(next, 50, 0);
+  messages.value = firstPage.items.map(toBubble);
+  hasMore.value = firstPage.has_more;
+}
+
+/** 「＋ 新对话」：建一个空会话，标题等第一句话补 */
+async function newConversation() {
+  if (!space.value || busy.value) return;
+  error.value = "";
+  busy.value = true;
+  try {
+    const created = await api.createConversation(space.value.id);
+    conversations.value = [created, ...conversations.value];
+    conversationId.value = created.id;
+    messages.value = [];
+    hasMore.value = false;
+  } catch (e) {
+    error.value = e.message;
+  } finally {
+    busy.value = false;
+  }
+}
+
+/**
+ * 往上翻一页历史。
+ *
+ * offset 用「已经显示了多少条」而不是页码：消息是按 id 升序的，
+ * 前面没有删过行时两者等价，而「已经显示了几条」不用维护第二个计数器。
+ */
+async function loadOlder() {
+  if (!conversationId.value || !hasMore.value || loadingOlder.value) return;
+  loadingOlder.value = true;
+  error.value = "";
+  try {
+    const older = await api.messages(conversationId.value, 50, messages.value.length);
+    messages.value = [...older.items.map(toBubble), ...messages.value];
+    hasMore.value = older.has_more;
+  } catch (e) {
+    error.value = e.message;
+  } finally {
+    loadingOlder.value = false;
+  }
 }
 
 async function send() {
@@ -211,23 +323,35 @@ async function send() {
   pings.value = 0;
   busy.value = true;
 
-  messages.value.push({ role: "user", content: question, streaming: false });
+  messages.value.push({
+    role: "user",
+    content: question,
+    userId: me.value?.id ?? null,
+    streaming: false,
+  });
   messages.value.push({ role: "assistant", content: "", streaming: true });
   const index = messages.value.length - 1;
 
   try {
-    await streamChat(space.value.id, question, {
-      onDelta: (text) => {
-        tool.value = "";
-        messages.value[index].content += text;
+    await streamChat(
+      space.value.id,
+      question,
+      {
+        onDelta: (text) => {
+          tool.value = "";
+          messages.value[index].content += text;
+        },
+        onTool: (name) => {
+          tool.value = name;
+        },
+        onPing: () => {
+          pings.value += 1;
+        },
       },
-      onTool: (name) => {
-        tool.value = name;
-      },
-      onPing: () => {
-        pings.value += 1;
-      },
-    });
+      // 点名会话：不传的话后端会「接着最近那个聊」，
+      // 用户切到旧会话之后发消息就会莫名其妙写进另一个
+      conversationId.value,
+    );
     messages.value[index].streaming = false;
     await loadHistory();
   } catch (e) {
@@ -244,6 +368,12 @@ function signOut() {
   token.value = "";
   space.value = null;
   spaces.value = [];
+  me.value = null;
+  members.value = [];
+  conversations.value = [];
+  conversationId.value = null;
+  hasMore.value = false;
+  page.value = "chat";
   messages.value = [];
   joinCode.value = "";
   otherInviteCode.value = "";
@@ -263,6 +393,7 @@ onMounted(async () => {
   if (!token.value) return;
   try {
     await refreshSpaces();
+    await refreshMe();
     space.value = spaces.value[0] ?? null;
     await loadHistory();
   } catch {
@@ -280,6 +411,12 @@ onMounted(async () => {
       </div>
       <button v-if="token" class="ghost" @click="signOut">退出</button>
     </header>
+
+    <!-- 页面切换：只在「已经有空间」之后出现。登录页、建空间页没有第二个页面 -->
+    <nav v-if="token && space" class="pages">
+      <button :class="{ on: page === 'chat' }" @click="page = 'chat'">聊天</button>
+      <button :class="{ on: page === 'memory' }" @click="page = 'memory'">记忆</button>
+    </nav>
 
     <!-- ① 登录 / 注册：两个标签页，各一个按钮 -->
     <section v-if="!token" class="centered">
@@ -345,13 +482,29 @@ onMounted(async () => {
       </div>
     </section>
 
-    <!-- ③ 有空间：邀请码 + 对话 -->
-    <section v-else class="chat">
+    <!-- ③ 有空间：邀请码 + 会话 + 对话 -->
+    <section v-else-if="page === 'chat'" class="chat">
       <button class="invite" @click="copyInvite">
         <span class="invite-name">{{ space.spacename }}</span>
         <span class="invite-code">{{ space.invite_code }}</span>
         <span class="invite-hint">{{ copied ? "已复制 ✓" : "轻触复制邀请码" }}</span>
       </button>
+
+      <!-- 会话列表：同一个空间可以按话题分开聊，两个人共用同一份列表 -->
+      <div class="conv-bar">
+        <select
+          v-if="conversations.length"
+          :value="conversationId"
+          :disabled="busy"
+          @change="openConversation($event.target.value)"
+        >
+          <option v-for="one in conversations" :key="one.id" :value="one.id">
+            {{ one.title }}
+          </option>
+        </select>
+        <span v-else class="hint">还没有会话</span>
+        <button class="new-conv" :disabled="busy" @click="newConversation">＋ 新对话</button>
+      </div>
 
       <!-- 自己已经有空间，也可以填别人的码加进去；多于一个空间时这里还能切换 -->
       <details class="join-other">
@@ -384,9 +537,32 @@ onMounted(async () => {
       </details>
 
       <div ref="scroller" class="thread">
-        <p v-if="!messages.length" class="hint center">问点什么吧，比如「今天几号」。</p>
+        <button
+          v-if="hasMore"
+          class="older"
+          :disabled="loadingOlder"
+          @click="loadOlder"
+        >
+          {{ loadingOlder ? "读取中…" : "加载更早的消息" }}
+        </button>
 
-        <div v-for="(message, index) in messages" :key="index" class="bubble" :class="message.role">
+        <p v-if="!messages.length" class="hint center">
+          问点什么吧，比如「今天几号」。记忆里记下的忌口、纪念日会一起给模型看。
+        </p>
+
+        <div
+          v-for="(message, index) in messages"
+          :key="index"
+          class="bubble"
+          :class="[
+            message.role,
+            { mine: message.role === 'user' && isMine(message, me?.id),
+              theirs: message.role === 'user' && !isMine(message, me?.id) },
+          ]"
+        >
+          <span v-if="message.role === 'user' && !isMine(message, me?.id) && whoOf(message)" class="who">
+            {{ whoOf(message) }}
+          </span>
           <div
             v-if="message.role === 'assistant'"
             class="md"
@@ -408,6 +584,9 @@ onMounted(async () => {
         </button>
       </div>
     </section>
+
+    <!-- ④ 记忆页：这个空间记住了什么。只看当前空间，不串台 -->
+    <MemoryView v-else :space="space" :me="me" :members="members" />
   </main>
 </template>
 
@@ -572,6 +751,56 @@ button:disabled { opacity: .4; }
 }
 .invite-hint { font-size: 11px; color: #b8bec7; }
 
+/* 页面切换（聊天 / 记忆）：和登录页的 tabs 同一套语言，但更小、更靠上 */
+.pages {
+  flex: none;
+  display: flex;
+  gap: 20px;
+  padding-top: 6px;
+}
+.pages button {
+  background: none;
+  border: none;
+  padding: 0 0 8px;
+  font-size: 13px;
+  letter-spacing: .08em;
+  color: var(--muted);
+  position: relative;
+}
+.pages button.on { color: var(--ink); }
+.pages button.on::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: 2px;
+  background: var(--gradient);
+  border-radius: 2px;
+}
+
+/* 会话选择：一行，尽量不吃对话区的高度 */
+.conv-bar { flex: none; display: flex; align-items: center; gap: 8px; }
+.conv-bar select {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 2px;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+.new-conv {
+  flex: none;
+  padding: 5px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+}
+.new-conv:disabled { opacity: .4; }
+
 /* 有空间之后再加/切换空间：默认折叠，只占一行，不抢对话区的高度 */
 .join-other {
   flex: none;
@@ -630,6 +859,29 @@ button:disabled { opacity: .4; }
   border: 1px solid var(--line-strong);
   border-radius: 14px 14px 4px 14px;
 }
+/* 对方说的：靠左，和「我」分得开。光靠左右还不够——
+   两个人都用同一套气泡时，一眼看过去仍然像自己发的，所以上面还有名字。 */
+.bubble.user.theirs {
+  align-self: flex-start;
+  border-radius: 14px 14px 14px 4px;
+}
+.who {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: var(--muted);
+  letter-spacing: .04em;
+}
+.older {
+  flex: none;
+  align-self: center;
+  padding: 4px 10px;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+.older:disabled { opacity: .4; }
 .caret { color: var(--accent-b); animation: blink 1s steps(2) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
 

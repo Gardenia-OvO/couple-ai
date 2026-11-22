@@ -1,0 +1,77 @@
+// 「谁说的」这套判断的单元测试。
+//
+// 这些函数看着只有几行，但每条分支都对应界面上一处会错的地方：
+// AI 被标成某个人、旧消息被安上错的名字、别人的记忆出现了删除按钮。
+// 放纯函数里才能在 node 里跑，不用开浏览器。
+
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  canDeleteMemory,
+  isMine,
+  nameOf,
+  senderLabel,
+  shortDate,
+} from "../src/labels.js";
+
+const members = [
+  { user_id: 1, username: "ming", role: "owner" },
+  { user_id: 2, username: "hong", role: "partner" },
+];
+
+test("nameOf：自己显示「我」", () => {
+  assert.equal(nameOf(1, 1, members), "我");
+});
+
+test("nameOf：对方显示用户名", () => {
+  assert.equal(nameOf(2, 1, members), "hong");
+});
+
+test("nameOf：花名册里查不到时不空着，也不编名字", () => {
+  assert.equal(nameOf(99, 1, members), "Ta");
+});
+
+test("nameOf：没有 user_id 就给空串", () => {
+  assert.equal(nameOf(null, 1, members), "");
+  assert.equal(nameOf(undefined, 1, members), "");
+});
+
+test("senderLabel：AI 的消息不标人", () => {
+  assert.equal(senderLabel({ role: "assistant", userId: null }, 1, members), "");
+});
+
+test("senderLabel：旧消息（没有发送者）不猜", () => {
+  assert.equal(senderLabel({ role: "user", userId: null }, 1, members), "");
+});
+
+test("senderLabel：对方说的显示对方名字", () => {
+  assert.equal(senderLabel({ role: "user", userId: 2 }, 1, members), "hong");
+});
+
+test("senderLabel：自己说的显示「我」", () => {
+  assert.equal(senderLabel({ role: "user", userId: 1 }, 1, members), "我");
+});
+
+test("isMine：只有 id 对得上才算自己的", () => {
+  assert.equal(isMine({ userId: 1 }, 1), true);
+  assert.equal(isMine({ userId: 2 }, 1), false);
+  assert.equal(isMine({ userId: null }, 1), false, "没有发送者的旧消息不算自己的");
+  assert.equal(isMine({ userId: 1 }, null), false, "还没拿到 me 时谁都不算");
+});
+
+test("canDeleteMemory：只能删自己记的", () => {
+  assert.equal(canDeleteMemory({ created_by: 1 }, 1), true);
+  assert.equal(canDeleteMemory({ created_by: 1 }, 2), false);
+  assert.equal(canDeleteMemory({ created_by: null }, 1), false);
+  assert.equal(canDeleteMemory({ created_by: 1 }, null), false);
+});
+
+test("shortDate：ISO 时间只取月日", () => {
+  assert.equal(shortDate("2026-03-02T12:00:00"), "3月2日");
+});
+
+test("shortDate：解析不了就给空串，不显示 Invalid Date", () => {
+  assert.equal(shortDate("不是时间"), "");
+  assert.equal(shortDate(null), "");
+});
