@@ -77,7 +77,7 @@ pnpm dev
 ## 验证（不用打开浏览器）
 
 ```bash
-node --test test/*.test.mjs       # 39 条：SSE 分片 / 心跳 / 坏帧 + Markdown + 谁说的 + API 请求形状
+node --test test/*.test.mjs       # 46 条：SSE 分片 / 心跳 / 坏帧 + Markdown + 谁说的 + API 请求形状与续期
 node scripts/smoke.mjs            # 端到端：真登录 + 真模型 + 真流式
 API=http://192.168.31.11:8000 node scripts/smoke.mjs   # 换成局域网地址
 ```
@@ -91,15 +91,25 @@ API=http://192.168.31.11:8000 node scripts/smoke.mjs   # 换成局域网地址
 env -u NO_PROXY -u no_proxy .venv/bin/python scripts/smoke_mobile_api.py
 ```
 
+## 登录能撑多久、断线会怎样
+
+| 事情 | 行为 |
+| :--- | :--- |
+| access token 过期（2 小时） | `api.js` 自动用 refresh token 换一对新的，重试原请求一次。用户无感 |
+| refresh token 过期（30 天） | 回到登录页 |
+| 点「退出」 | 后端作废这条 refresh token（access 收不回来，2 小时后自然失效）；本地清干净 |
+| **聊天中途断线** | 后端把这一轮跑完并落库；界面上显示「还在后台生成…」，每 1.5 秒拉一次历史，最多 5 次。回来能看到完整回答 |
+| 服务端说这一轮失败（`error` 帧） | 这一轮库里没有，气泡撤掉、提示错误。和「网线断了」不是一回事 |
+
 ## 现在还没做的
 
 | 缺 | 影响 | 什么时候补 |
 | :--- | :--- | :--- |
 | **iOS 没打过包** | 代码是同一份，但没有 `mobile/ios` 工程；要 Mac + Xcode 签名才能出包 | 有 iPhone 要装的时候 |
-| refresh token | 后端 token 24 小时过期，过期就得重新登录 | 要在外网长期用之前 |
 | HTTPS | 局域网 `http://` 下 Chrome 不给真正的 PWA 安装（Service Worker 被禁） | 要真安装包时用 Capacitor，WebView 里是 localhost，不受此限 |
+| 用户名大小写 | `Ming` 和 `ming` 是两个账号（后端有意没做大小写归一） | 要放开给陌生人注册时 |
 
-token 目前存在 `localStorage`，这对「自己和对象用」够用；如果以后放开给陌生人用，
+凭证都存在 `localStorage`，这对「自己和对象用」够用；如果以后放开给陌生人用，
 要换成 httpOnly cookie 或加 CSP。
 
 ## 打包成 Android 安装包（APK）
