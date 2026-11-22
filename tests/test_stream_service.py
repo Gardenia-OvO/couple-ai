@@ -32,6 +32,7 @@ def test_pieces_come_out_one_by_one(session, demo):
             conversation=conversation,
             content="她最喜欢什么动物？",
             history=history,
+            user_id=demo["ming"],
             model=factory,
         )
     )
@@ -49,6 +50,7 @@ def test_nothing_is_saved_until_the_stream_ends(session, demo):
         conversation=conversation,
         content="她最喜欢什么动物？",
         history=history,
+        user_id=demo["ming"],
         model=factory,
     )
     assert next(gen) == ("delta", "猫")
@@ -74,6 +76,7 @@ def test_midway_failure_writes_nothing(session, demo):
             conversation=conversation,
             content="她最喜欢什么动物？",
             history=history,
+            user_id=demo["ming"],
             model=factory,
         ):
             received.append(piece)
@@ -101,6 +104,7 @@ def test_streaming_keeps_history_for_the_next_turn(session, demo):
             conversation=conversation,
             content="我女朋友最喜欢的动物是猫。",
             history=history,
+            user_id=demo["ming"],
             model=make_stream(["好的，记住了。"]),
         )
     )

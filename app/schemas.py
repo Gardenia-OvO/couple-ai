@@ -6,8 +6,14 @@ from sqlmodel import SQLModel
 
 
 class ChatRequest(SQLModel):
-    """发一条消息的请求体"""
+    """发一条消息的请求体
+
+    `conversation_id` 不传就是「接着最近那个会话聊」——命令行和脚本一直
+    是这么用的。前端有会话列表之后，会明确传它，避免「刚点开 A 会话，
+    消息却写进 B 会话」这种由「最近」二字引起的错位。
+    """
     content: str
+    conversation_id: int | None = None
 
 
 class ChatResponse(SQLModel):
@@ -54,9 +60,16 @@ class ConversationOut(SQLModel):
 
 
 class MessageOut(SQLModel):
+    """一条消息。
+
+    `user_id` 是说话的人（AI 那条为 null）。前端靠它区分「我说的」和
+    「Ta 说的」——没有这个字段时，两个人共享一个空间会把对方的话
+    显示成自己发的。
+    """
     id: int
     role: str
     content: str
+    user_id: int | None = None
     created_at: datetime
 
 
@@ -83,6 +96,20 @@ class MemberOut(SQLModel):
     username: str
     role: str
     joined_at: datetime
+
+
+class CreateConversationRequest(SQLModel):
+    """新开一个会话。标题可以不填——第一句话会补上。"""
+    title: str = ""
+
+
+class UserOut(SQLModel):
+    """「我是谁」。前端要用它把消息分成「我说的」和「Ta 说的」。
+
+    不返回 password_hash：这里显式挑字段，而不是把 User 表模型直接吐出去。
+    """
+    id: int
+    username: str
 
 # ── 长期记忆（第五天 · B 块）──────────────────────────────────
 

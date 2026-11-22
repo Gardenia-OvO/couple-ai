@@ -48,6 +48,7 @@ def chat(
         user_id=user_id,
         space_id=space_id,
         content=payload.content,
+        conversation_id=payload.conversation_id,
     )
     return ChatResponse(answer=answer)
 
@@ -62,7 +63,11 @@ def chat_stream(
     # 拒绝点全部在这一行里做完：403 / 404 还能以正常状态码返回。
     # 一旦下面返回了 StreamingResponse，HTTP 就锁定 200 了。
     conversation, history = prepare_turn(
-        session, user_id=user_id, space_id=space_id, content=payload.content
+        session,
+        user_id=user_id,
+        space_id=space_id,
+        content=payload.content,
+        conversation_id=payload.conversation_id,
     )
 
     def frames():
@@ -72,6 +77,7 @@ def chat_stream(
                 conversation=conversation,
                 content=payload.content,
                 history=history,
+                user_id=user_id,
             ):
                 if kind == "delta":
                     yield sse({"delta": value})

@@ -36,8 +36,55 @@ def list_messages(session, conversation_id: int) -> list[Message]:
         .order_by(Message.id)
     ).all()
 
-def get_or_create_conversation(session, *, space_id: int, user_id: int, title_seed: str) -> Conversation:
-    """拿到这个空间「最近在聊」的会话；没有就新建一个"""
+# 会话还没说过话时的占位标题。第一句话落库时会被替换掉（见 chat_service.save_reply）。
+# 「新的会话」是建表时的默认值，历史上已经写进过一些行，所以两个都算占位。
+PLACEHOLDER_TITLES = {"", "新的对话", "新的会话"}
+
+def _new_conversation(session, *, space_id: int, user_id: int, title: str) -> Conversation:
+    conversation = Conversation(
+        space_id=space_id,
+        created_by=user_id,
+        title=title,
+    )
+    session.add(conversation)
+    session.commit()
+    session.refresh(conversation)    # ← 拿回数据库分配的 id
+    return conversation
+
+def create_conversation(session, *, user_id: int, space_id: int, title: str = "") -> Conversation:
+    """新开一个会话（「新对话」按钮背后的那个动作）。
+
+    先过成员校验再建：非成员能建出会话的话，会话表就成了别人空间的垃圾场。
+    标题留空就先放占位符，等第一句话落库时补——前端不需要为了起标题多跑一趟。
+    """
+    require_membership(session, user_id=user_id, space_id=space_id)
+    return _new_conversation(
+        session,
+        space_id=space_id,
+        user_id=user_id,
+        title=title.strip()[:20] or "新的对话",
+    )
+
+def get_or_create_conversation(
+    session, *, space_id: int, user_id: int, title_seed: str, conversation_id: int | None = None
+) -> Conversation:
+    """定位这次要写进哪个会话。
+
+    三种情况，优先级从高到低：
+      ① 调用方点名了 conversation_id —— 用它，但必须属于这个空间；
+      ② 没点名 —— 接着这个空间「最近在聊」的那个；
+      ③ 一个都没有 —— 新建。
+
+    ①的校验不能省：会话 id 是自增的，猜起来毫不费力。少了 space_id 这一比对，
+    「属于另一个空间的会话」就会被接管，而那条路径不发 403、也不报错。
+    """
+    if conversation_id is not None:
+        conversation = session.get(Conversation, conversation_id)
+        # 不存在和「属于别的空间」都回 404：不能让人用 id 探测别人的会话存不存在
+        if conversation is None or conversation.space_id != space_id:
+            raise ConversationNotFound(f"会话 {conversation_id} 不存在")
+        return conversation
+
     # 1. 查这个空间最近活跃的会话
     conversation = session.exec(
         select(Conversation)
@@ -50,15 +97,12 @@ def get_or_create_conversation(session, *, space_id: int, user_id: int, title_se
         return conversation
 
     # 3. 没有就新建（标题用第一句话的前 20 字）
-    conversation = Conversation(
+    return _new_conversation(
+        session,
         space_id=space_id,
-        created_by=user_id,
+        user_id=user_id,
         title=title_seed[:20] or "新的对话",
     )
-    session.add(conversation)
-    session.commit()
-    session.refresh(conversation)    # ← 拿回数据库分配的 id
-    return conversation
 
 def require_conversation_member(session, *, user_id: int, conversation_id: int) -> Conversation:
     """校验用户能不能读这个会话，通过则返回那条 Conversation。

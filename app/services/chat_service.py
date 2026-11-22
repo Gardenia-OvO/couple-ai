@@ -5,7 +5,12 @@ from app.ai.agent import run_tools, stream_tools
 from app.ai.chat import system_prompt
 from app.services.heartbeat import HEARTBEAT_SECONDS, with_heartbeat
 from app.services.memory_service import retrieve_memories
-from app.services.space_service import list_messages, require_membership, get_or_create_conversation
+from app.services.space_service import (
+    PLACEHOLDER_TITLES,
+    get_or_create_conversation,
+    list_messages,
+    require_membership,
+)
 
 # 记忆那一节的标题。抽成常量不是为了复用，是为了让测试能断言「这一节到底在不在」
 # 不必去糊一段字符串。
@@ -68,10 +73,26 @@ def build_history(
 
     return messages
 
-def save_reply(session, *, conversation, user_content: str, answer: str) -> None:
-    """把这一轮的提问和回答一起写进去"""
-    session.add(Message(conversation_id=conversation.id, role="user", content=user_content))
+def save_reply(session, *, conversation, user_content: str, answer: str, user_id: int) -> None:
+    """把这一轮的提问和回答一起写进去。
+
+    用户那句记下 `user_id`：两个人共用一个空间，不记就分不清谁说的。
+    AI 那句**不记** —— 它不是某个人说的，是这个空间共同的产物。
+
+    顺带把占位标题换成第一句话：新建会话时还不知道要聊什么，
+    等到真有话说了再起名字，列表里就不会出现一串「新的对话」。
+    """
+    session.add(
+        Message(
+            conversation_id=conversation.id,
+            role="user",
+            content=user_content,
+            user_id=user_id,
+        )
+    )
     session.add(Message(conversation_id=conversation.id, role="assistant", content=answer))
+    if conversation.title in PLACEHOLDER_TITLES:
+        conversation.title = user_content.strip()[:20] or conversation.title
     conversation.updated_at = utcnow()
     session.add(conversation)
     session.commit()
@@ -88,9 +109,13 @@ def send_message(session, *, user_id: int, space_id: int, content: str, conversa
     """
     # 1. 授权 —— 必须在最前面，确保安全性，没资格就一个字都不读
     require_membership(session, user_id=user_id, space_id=space_id)
-    # 2. 定位会话（没指定就接着上次聊）
+    # 2. 定位会话（点名了就用点名的，没指定就接着上次聊）
     conversation = get_or_create_conversation(
-        session, space_id=space_id, user_id=user_id, title_seed=content
+        session,
+        space_id=space_id,
+        user_id=user_id,
+        title_seed=content,
+        conversation_id=conversation_id,
     )
     # 3. 从数据库拼出历史，再把这一句接上去
     messages = build_history(session, conversation.id, space_id, content)
@@ -98,7 +123,9 @@ def send_message(session, *, user_id: int, space_id: int, content: str, conversa
     # 4. 跑一轮（可能是 1 次模型调用，也可能是「要工具 → 再问」）
     answer, _ = run_tools(messages, model=model)
     # 5. 落库
-    save_reply(session, conversation=conversation, user_content=content, answer=answer)
+    save_reply(
+        session, conversation=conversation, user_content=content, answer=answer, user_id=user_id
+    )
 
     return answer
 
@@ -113,7 +140,7 @@ def send_message(session, *, user_id: int, space_id: int, content: str, conversa
 #   stream_reply  —— 调模型 / 边吐边攒 / 全成功了才落库。这里再出事，只能断流。
 
 def prepare_turn(
-    session, *, user_id: int, space_id: int, content: str
+    session, *, user_id: int, space_id: int, content: str, conversation_id: int | None = None
 ) -> tuple[Conversation, list[BaseMessage]]:
     """流式之前必须同步做完的三件事：授权、定位会话、拼历史。
 
@@ -123,7 +150,11 @@ def prepare_turn(
     """
     require_membership(session, user_id=user_id, space_id=space_id)
     conversation = get_or_create_conversation(
-        session, space_id=space_id, user_id=user_id, title_seed=content
+        session,
+        space_id=space_id,
+        user_id=user_id,
+        title_seed=content,
+        conversation_id=conversation_id,
     )
     return conversation, build_history(session, conversation.id, space_id, content)
 
@@ -134,6 +165,7 @@ def stream_reply(
     conversation,
     content: str,
     history: list[BaseMessage],
+    user_id: int,
     model=None,
     heartbeat_seconds: float | None = None,
 ):
@@ -162,4 +194,10 @@ def stream_reply(
             parts.append(payload)
         yield kind, payload
 
-    save_reply(session, conversation=conversation, user_content=content, answer="".join(parts))
+    save_reply(
+        session,
+        conversation=conversation,
+        user_content=content,
+        answer="".join(parts),
+        user_id=user_id,
+    )

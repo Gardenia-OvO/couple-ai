@@ -69,6 +69,10 @@ class Message(SQLModel, table=True):
     conversation_id: int = Field(foreign_key="conversations.id", index=True)
     role: str
     content: str
+    # 说话的人。只有 role="user" 的行才有值——AI 那条不挂在某个人名下，
+    # 它是这个空间的共同产物。这一列加上之前写的旧行留空，前端把它当
+    # 「不知道是谁」，不猜。
+    user_id: int | None = Field(default=None, foreign_key="users.id", index=True)
     first_token_ms: int | None = Field(default=None)
     total_ms: int | None = Field(default=None)
     created_at: datetime = Field(default_factory = utcnow)

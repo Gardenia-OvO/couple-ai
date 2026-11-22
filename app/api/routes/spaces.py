@@ -11,12 +11,14 @@ from app.api.deps import current_user_id
 from app.db import get_session
 from app.schemas import (
     ConversationOut,
+    CreateConversationRequest,
     CreateSpaceRequest,
     JoinSpaceRequest,
     MemberOut,
     SpaceOut,
 )
 from app.services.space_service import (
+    create_conversation,
     create_space,
     join_space,
     list_conversations,
@@ -51,6 +53,26 @@ def space_conversations(
     # 空间不存在 → SpaceNotFound(404)；不是成员 → NotSpaceMember(403)
     conversations = list_conversations(session, user_id=user_id, space_id=space_id)
     return [ConversationOut.model_validate(conversation) for conversation in conversations]
+
+
+@router.post(
+    "/{space_id}/conversations",
+    response_model=ConversationOut,
+    status_code=201,
+    summary="新开一个会话",
+)
+def new_conversation(
+    space_id: int,
+    payload: CreateConversationRequest,
+    session: Session = Depends(get_session),
+    user_id: int = Depends(current_user_id),
+) -> ConversationOut:
+    # 前端点「新对话」时走这里。两件事都由服务层做：成员校验 + 标题占位，
+    # 第一句话落库时标题会被替换掉（见 chat_service.save_reply）。
+    conversation = create_conversation(
+        session, user_id=user_id, space_id=space_id, title=payload.title
+    )
+    return ConversationOut.model_validate(conversation)
 
 
 @router.post("", response_model=SpaceOut, status_code=201, summary="建一个情侣空间")
