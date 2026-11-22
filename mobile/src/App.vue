@@ -23,6 +23,16 @@ function passwordIsWeak(value) {
   return PASSWORD_GROUPS.filter((re) => re.test(value)).length < 3;
 }
 
+// 用户名规则和后端完全一致（`app/services/auth_service.py` 的 USERNAME_RULE）。
+// 前端这份只为「省一次往返 + 立刻给出原因」，真正的把关在后端——
+// 绕过界面直接调接口也照样会被 400 挡住。
+const USERNAME_RULE = "用户名 2–20 个字符，只能包含中文、字母、数字、下划线和短横线";
+const USERNAME_PATTERN = /^[A-Za-z0-9_\-\u4e00-\u9fff]{2,20}$/;
+
+function usernameIsInvalid(value) {
+  return !USERNAME_PATTERN.test(value);
+}
+
 const space = ref(null);
 const spaces = ref([]);              // 我加入的所有空间，多于一个时界面给个下拉切换
 const spaceName = ref("");
@@ -88,6 +98,10 @@ async function refreshMe() {
 async function submitAuth() {
   error.value = "";
   // 注册前先按同一套规则检查一遍：省一次往返，也不用等后端 400 才知道格式不对
+  if (mode.value === "register" && usernameIsInvalid(username.value.trim())) {
+    error.value = USERNAME_RULE;
+    return;
+  }
   if (mode.value === "register" && passwordIsWeak(password.value)) {
     error.value = PASSWORD_RULE;
     return;
@@ -130,6 +144,7 @@ async function submitAuth() {
 
 function describeAuthError(e) {
   if (e.code === "UsernameAlreadyExist" || e.status === 409) return "该用户名已被使用";
+  if (e.code === "InvalidUsername") return USERNAME_RULE;
   if (e.code === "InvalidPassword") return PASSWORD_RULE;
   if (e.status === 401) return "用户名或密码错误";
   return e.message || "请求失败，检查一下服务器地址";
@@ -355,16 +370,60 @@ async function send() {
     messages.value[index].streaming = false;
     await loadHistory();
   } catch (e) {
-    messages.value.splice(index - 1, 2);
-    error.value = e.message;
+    messages.value[index].streaming = false;
+
+    if (e.serverSide) {
+      // 服务端明确说这一轮失败（生成中断、库里没写）：两个气泡都撤掉，
+      // 留下半句会让人以为它真的答完了
+      messages.value.splice(index - 1, 2);
+      error.value = e.message;
+    } else {
+      // 网络断 / 连接被掐：服务端**还在后台把这一轮跑完并落库**。
+      // 所以气泡不撤，只把状态说清楚，然后过一会儿去问后端要结果。
+      error.value = "连接断了，这一轮还在后台生成…";
+      recoverTurn(question);
+    }
   } finally {
     busy.value = false;
     tool.value = "";
   }
 }
 
-function signOut() {
-  localStorage.removeItem("token");
+/**
+ * 断线之后把这一轮「找回来」。
+ *
+ * 为什么不能立刻拉历史：后台线程可能还没写完，这时拿到的是上一轮的状态，
+ * 看起来像「这条消息丢了」。所以每 1.5 秒问一次，最多 5 次；判断依据是
+ * **这个问题后面有没有跟一条回答**，而不是「最后一条是不是 assistant」
+ * ——后者在上一轮已经答完时会立刻误判成功。
+ */
+async function recoverTurn(question) {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    if (!conversationId.value) return;
+    try {
+      await loadHistory();
+      const answered = messages.value.some(
+        (message, position) =>
+          message.role === "user" &&
+          message.content === question &&
+          messages.value[position + 1]?.role === "assistant",
+      );
+      if (answered) {
+        error.value = "";
+        return;
+      }
+    } catch {
+      // 还没网：继续等下一轮
+    }
+  }
+  error.value = "还没取回这一轮。后台可能已经保存了，退回会话列表再进来看看。";
+}
+
+async function signOut() {
+  // 先让后端作废 refresh token，再清界面。顺序反了就拿不到那条 token 了，
+  // 它会在服务端活到 30 天后——「退出登录」就成了一句空话。
+  await api.logout();
   token.value = "";
   space.value = null;
   spaces.value = [];

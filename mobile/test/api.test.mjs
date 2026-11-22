@@ -163,3 +163,153 @@ test("streamChat：开流前的 404 要解成可读的报错", async () => {
     },
   );
 });
+
+// ── 长期登录：access 过期自动续一次 ──────────────────────────
+
+test("login：一对凭证都存下来", async () => {
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), body: init.body });
+    return reply({ token: "access-1", refresh_token: "refresh-1", expires_in: 7200 });
+  };
+
+  await api.login("ming", "couple2026");
+
+  assert.equal(localStorage.getItem("token"), "access-1");
+  assert.equal(localStorage.getItem("refreshToken"), "refresh-1");
+});
+
+test("401 时自动续一次，并用新 token 重试原请求", async () => {
+  store.set("token", "old");
+  store.set("refreshToken", "r1");
+  let firstTry = true;
+
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), headers: init?.headers });
+    if (String(url).endsWith("/api/spaces") && firstTry) {
+      firstTry = false;
+      return reply({ error: "Unauthorized" }, 401);
+    }
+    if (String(url).endsWith("/api/auth/refresh")) {
+      return reply({ token: "new-access", refresh_token: "r2" });
+    }
+    return reply([{ id: 1, spacename: "家" }]);
+  };
+
+  const spaces = await api.mySpaces();
+
+  assert.deepEqual(spaces, [{ id: 1, spacename: "家" }]);
+  assert.deepEqual(
+    calls.map((one) => one.url),
+    ["/api/spaces", "/api/auth/refresh", "/api/spaces"],
+    "顺序：原请求 → 刷新 → 重试一次",
+  );
+  assert.equal(calls[2].headers.Authorization, "Bearer new-access", "重试用的是新 token");
+  assert.equal(localStorage.getItem("token"), "new-access");
+  assert.equal(localStorage.getItem("refreshToken"), "r2", "轮换后的 refresh 要覆盖旧的");
+});
+
+test("refresh 也失败时清掉本地凭证并抛 401", async () => {
+  store.set("token", "old");
+  store.set("refreshToken", "dead");
+
+  globalThis.fetch = async (url) => {
+    calls.push({ url: String(url) });
+    if (String(url).endsWith("/api/auth/refresh")) {
+      return reply({ error: "InvalidRefreshToken" }, 401);
+    }
+    return reply({}, 401);
+  };
+
+  await assert.rejects(
+    () => api.mySpaces(),
+    (error) => {
+      assert.equal(error.status, 401);
+      return true;
+    },
+  );
+
+  assert.equal(localStorage.getItem("token"), null);
+  assert.equal(localStorage.getItem("refreshToken"), null);
+  assert.equal(calls.length, 2, "只试一次刷新，不能循环");
+});
+
+test("没有 refresh token 时不去刷新，直接报 401", async () => {
+  store.set("token", "old");
+
+  globalThis.fetch = async (url) => {
+    calls.push({ url: String(url) });
+    return reply({}, 401);
+  };
+
+  await assert.rejects(() => api.mySpaces(), (error) => error.status === 401);
+
+  assert.equal(calls.length, 1);
+});
+
+test("logout：作废服务端那条，再清本地", async () => {
+  store.set("token", "a");
+  store.set("refreshToken", "r1");
+
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), method: init.method, body: init.body });
+    return new Response(null, { status: 204 });
+  };
+
+  await api.logout();
+
+  assert.equal(last().url, "/api/auth/logout");
+  assert.deepEqual(JSON.parse(last().body), { refresh_token: "r1" });
+  assert.equal(localStorage.getItem("token"), null);
+  assert.equal(localStorage.getItem("refreshToken"), null);
+});
+
+test("streamChat：401 时先续期再重开流", async () => {
+  store.set("token", "old");
+  store.set("refreshToken", "r1");
+  let attempts = 0;
+
+  globalThis.fetch = async (url) => {
+    calls.push({ url: String(url) });
+    if (String(url).endsWith("/chat/stream")) {
+      attempts += 1;
+      if (attempts === 1) return reply({}, 401);
+      const body = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('data: {"delta":"续上了"}\n\n'));
+          controller.enqueue(new TextEncoder().encode('data: {"done":true}\n\n'));
+          controller.close();
+        },
+      });
+      return new Response(body, { status: 200 });
+    }
+    return reply({ token: "new", refresh_token: "r2" });
+  };
+
+  const pieces = [];
+  await streamChat(7, "早", { onDelta: (text) => pieces.push(text) });
+
+  assert.deepEqual(pieces, ["续上了"]);
+  assert.deepEqual(
+    calls.map((one) => one.url),
+    ["/api/spaces/7/chat/stream", "/api/auth/refresh", "/api/spaces/7/chat/stream"],
+  );
+});
+
+test("streamChat：服务端 error 帧要标成 serverSide（前端据此撤掉气泡）", async () => {
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('data: {"error":"生成中断"}\n\n'));
+      controller.close();
+    },
+  });
+  globalThis.fetch = async () => new Response(body, { status: 200 });
+
+  await assert.rejects(
+    () => streamChat(7, "早", {}),
+    (error) => {
+      assert.equal(error.serverSide, true);
+      assert.equal(error.message, "生成中断");
+      return true;
+    },
+  );
+});

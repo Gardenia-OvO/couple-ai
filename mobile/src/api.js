@@ -30,7 +30,61 @@ function token() {
   return localStorage.getItem("token") || "";
 }
 
-async function request(path, { method = "GET", body, auth = true } = {}) {
+function refreshToken() {
+  return localStorage.getItem("refreshToken") || "";
+}
+
+/** 把一对凭证写进本地。登录和刷新共用，免得两处各写一份、慢慢长歪。 */
+function saveSession(data) {
+  if (data?.token) localStorage.setItem("token", data.token);
+  if (data?.refresh_token) localStorage.setItem("refreshToken", data.refresh_token);
+}
+
+/** 本地清干净。服务端那条 refresh token 由 logout() 负责作废。 */
+export function clearSession() {
+  localStorage.removeItem("token");
+  localStorage.removeItem("refreshToken");
+}
+
+/**
+ * 用 refresh token 换一对新的。
+ *
+ * 后端是**轮换**的：换完旧的立刻作废，响应里给一条新的。所以这里必须
+ * 用响应覆盖本地存储——漏了这一步，下一次刷新会拿着一条已经死掉的串。
+ *
+ * 失败（401 / 网络断）就把本地清空：继续留着一条无效的 refresh token，
+ * 只会让每个请求都先失败一次再回登录页。
+ */
+async function refreshSession() {
+  const raw = refreshToken();
+  if (!raw) return false;
+
+  try {
+    const response = await fetch(`${getApiBase()}/api/auth/refresh`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token: raw }),
+    });
+    if (!response.ok) {
+      clearSession();
+      return false;
+    }
+    saveSession(await response.json());
+    return true;
+  } catch {
+    // 网络问题不清 token：可能只是暂时没网，清掉反而要多登一次
+    return false;
+  }
+}
+
+/**
+ * 发请求，401 时自动续一次。
+ *
+ * `retried` 保证只续一次：刷新本身也可能 401，再续就会变成死循环。
+ * 刷新走的是独立的 fetch，不经过 request()——否则它自己 401 时又要续，
+ * 而它没有「更上一层」的东西可以续了。
+ */
+async function request(path, { method = "GET", body, auth = true, retried = false } = {}) {
   const headers = { "Content-Type": "application/json" };
   if (auth && token()) headers.Authorization = `Bearer ${token()}`;
 
@@ -39,6 +93,10 @@ async function request(path, { method = "GET", body, auth = true } = {}) {
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+
+  if (response.status === 401 && auth && !retried && (await refreshSession())) {
+    return request(path, { method, body, auth, retried: true });
+  }
 
   const text = await response.text();
   const data = text ? JSON.parse(text) : null;
@@ -69,15 +127,39 @@ export const api = {
       body: { username, password },
       auth: false,
     });
-    localStorage.setItem("token", data.token);
+    // 一对凭证都要存：access 2 小时，refresh 30 天且可撤销。
+    // 只存 access 就退回「过期必须重登」，等于这笔债没还。
+    saveSession(data);
     return data.token;
+  },
+
+  /**
+   * 退出登录：作废服务端那条 refresh token。
+   *
+   * 尽力而为——没网也要能退出，所以失败不抛；本地凭证一定清掉。
+   * 不清的话，重新打开 App 会拿着一条已经作废的 refresh token 去续，
+   * 每个请求多一次 401 再回登录页，看起来像「闪一下」。
+   */
+  async logout() {
+    const raw = refreshToken();
+    clearSession();
+    if (!raw) return;
+    try {
+      await fetch(`${getApiBase()}/api/auth/logout`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token: raw }),
+      });
+    } catch {
+      // 没网就算了：本地已经没凭证了，那条 refresh 到期自然失效
+    }
   },
 
   /**
    * 「我是谁」。前端靠它把消息分成「我说的」和「Ta 说的」。
    *
-   * 为什么不在登录时顺便存下来：token 24 小时后才过期，但用户可能换账号、
-   * 换空间；每次进页面问一次后端，永远不会和 token 里的身份对不上。
+   * 为什么不在登录时顺便存下来：access token 2 小时就换一次，但用户可能
+   * 换账号、换空间；每次进页面问一次后端，永远不会和 token 里的身份对不上。
    */
   me() {
     return request("/api/auth/me");
@@ -170,15 +252,25 @@ export const api = {
 export async function streamChat(spaceId, content, handlers, conversationId = null) {
   const body = { content };
   if (conversationId != null) body.conversation_id = conversationId;
+  const payload = JSON.stringify(body);
 
-  const response = await fetch(`${getApiBase()}/api/spaces/${spaceId}/chat/stream`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token()}`,
-    },
-    body: JSON.stringify(body),
-  });
+  const send = () =>
+    fetch(`${getApiBase()}/api/spaces/${spaceId}/chat/stream`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token()}`,
+      },
+      body: payload,
+    });
+
+  let response = await send();
+
+  // access token 过期（2 小时）：续一次再发。这一步必须在**开流之前**做，
+  // 因为一旦 200 发出去、开始吐帧，就没法再改状态码去走刷新流程了。
+  if (response.status === 401 && (await refreshSession())) {
+    response = await send();
+  }
 
   if (!response.ok) {
     // 后端在开流之前拒绝的（404 会话不存在 / 403 不是成员）是普通 JSON，
@@ -220,7 +312,13 @@ export async function streamChat(spaceId, content, handlers, conversationId = nu
         }
 
         const { delta, tool, done: finished, error } = event.payload;
-        if (error) throw new Error(error);
+        if (error) {
+          // 标出来：这是**服务端说这一轮失败了**（库里没写），和「网线断了」
+          // 不是一回事。前者该把气泡撤掉，后者该保留并去后台找补。
+          const failure = new Error(error);
+          failure.serverSide = true;
+          throw failure;
+        }
         if (tool) handlers.onTool?.(tool);
         if (delta) handlers.onDelta?.(delta);
         if (finished) {
