@@ -1,4 +1,4 @@
-<!-- 移动端第一版：登录 → 看历史 → 发消息 → 看着回答一个字一个字长出来。 -->
+<!-- 移动端第一版：登录 → 建/加入空间 → 看历史 → 发消息 → 看着回答一个字一个字长出来。 -->
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { api, streamChat } from "./api.js";
@@ -7,8 +7,13 @@ import { renderMarkdown } from "./markdown.js";
 const token = ref(localStorage.getItem("token") || "");
 const username = ref(localStorage.getItem("username") || "");
 const password = ref("");
-const spaceId = ref(null);
-const conversationId = ref(null);
+
+// 当前空间：{ id, spacename, invite_code }。没有空间时是 null —— 说明
+// 要么是刚注册的新人，要么还没拿到对方的邀请码。
+const space = ref(null);
+const spaceName = ref("");
+const joinCode = ref("");
+const copied = ref(false);
 
 // 每一条：{ role: "user" | "assistant", content: string, streaming: bool }
 const messages = ref([]);
@@ -29,7 +34,8 @@ async function enter() {
     await api.register(username.value, password.value);
     token.value = await api.login(username.value, password.value);
     localStorage.setItem("username", username.value);
-    await pickSpace();
+    const spaces = await api.mySpaces();
+    space.value = spaces[0] ?? null;
     await loadHistory();
   } catch (e) {
     error.value = e.message;
@@ -38,27 +44,66 @@ async function enter() {
   }
 }
 
-async function pickSpace() {
-  const spaces = await api.mySpaces();
-  spaceId.value = spaces.length ? spaces[0].id : (await api.createSpace("我们的空间")).id;
+async function createSpace() {
+  error.value = "";
+  busy.value = true;
+  try {
+    space.value = await api.createSpace(spaceName.value.trim() || "我们的空间");
+    await loadHistory();
+  } catch (e) {
+    error.value = e.message;
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function joinSpace() {
+  error.value = "";
+  busy.value = true;
+  try {
+    space.value = await api.joinSpace(joinCode.value.trim());
+    joinCode.value = "";
+    await loadHistory();
+  } catch (e) {
+    // 邀请码错了后端回 404，把话说明白，别只显示错误码
+    error.value = e.message.includes("InviteCode") ? "邀请码不对，或者已经被换掉了" : e.message;
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function copyInvite() {
+  const code = space.value?.invite_code;
+  if (!code) return;
+  try {
+    await navigator.clipboard.writeText(code);
+    copied.value = true;
+    setTimeout(() => (copied.value = false), 1600);
+  } catch {
+    // http:// 不是安全上下文时浏览器不给剪贴板权限，退回到「长按手动选中」
+    error.value = "浏览器不让复制，长按上面的邀请码手动选中就行";
+  }
 }
 
 /** 历史以服务端为准：刷新页面、换设备，看到的是同一段对话。 */
 async function loadHistory() {
-  const conversations = await api.conversations(spaceId.value);
-  if (!conversations.length) {
-    conversationId.value = null;
+  if (!space.value) {
     messages.value = [];
     return;
   }
-  conversationId.value = conversations[0].id;
-  const page = await api.messages(conversationId.value, 50);
+  const conversations = await api.conversations(space.value.id);
+  if (!conversations.length) {
+    messages.value = [];
+    return;
+  }
+  // 会话是**空间级**的：两个人聊的是同一个会话，不是各自一份历史
+  const page = await api.messages(conversations[0].id, 50);
   messages.value = page.items.map((m) => ({ role: m.role, content: m.content, streaming: false }));
 }
 
 async function send() {
   const question = input.value.trim();
-  if (!question || busy.value) return;
+  if (!question || busy.value || !space.value) return;
 
   input.value = "";
   error.value = "";
@@ -72,7 +117,7 @@ async function send() {
   const index = messages.value.length - 1;
 
   try {
-    await streamChat(spaceId.value, question, {
+    await streamChat(space.value.id, question, {
       onDelta: (text) => {
         tool.value = "";
         messages.value[index].content += text;
@@ -85,9 +130,9 @@ async function send() {
       },
     });
     messages.value[index].streaming = false;
-    await loadHistory(); // 后端已落库，拿它的版本覆盖（顺便拿到新会话的 id）
+    await loadHistory(); // 后端已落库，拿它的版本覆盖
   } catch (e) {
-    // 后端约定：中途失败这一轮作废，不会落库，所以界面上也要整条去掉
+    // 后端约定：中途失败这一轮作废、不落库，界面上也要整条去掉
     messages.value.splice(index - 1, 2);
     error.value = e.message;
   } finally {
@@ -99,8 +144,7 @@ async function send() {
 function signOut() {
   localStorage.removeItem("token");
   token.value = "";
-  spaceId.value = null;
-  conversationId.value = null;
+  space.value = null;
   messages.value = [];
 }
 
@@ -116,7 +160,8 @@ watch([() => messages.value.length, tailLength], scrollToBottom);
 onMounted(async () => {
   if (!token.value) return;
   try {
-    await pickSpace();
+    const spaces = await api.mySpaces();
+    space.value = spaces[0] ?? null;
     await loadHistory();
   } catch {
     signOut(); // token 过期（后端 24 小时），回登录页
@@ -131,7 +176,7 @@ onMounted(async () => {
       <button v-if="token" class="link" @click="signOut">退出</button>
     </header>
 
-    <!-- 没登录：两个输入框 -->
+    <!-- ① 没登录 -->
     <section v-if="!token" class="card">
       <label>用户名<input v-model="username" autocomplete="username" /></label>
       <label>密码<input v-model="password" type="password" autocomplete="current-password" /></label>
@@ -142,12 +187,33 @@ onMounted(async () => {
       <p v-if="error" class="error">{{ error }}</p>
     </section>
 
-    <!-- 登录之后：一列气泡 + 底下的输入框 -->
+    <!-- ② 登录了但还没有空间：建一个，或凭邀请码加入 -->
+    <section v-else-if="!space" class="card">
+      <p class="hint">还没有情侣空间。两个人要看到彼此的对话，必须待在同一个空间里。</p>
+
+      <label>新建一个空间<input v-model="spaceName" placeholder="比如：小明 &amp; 小红" /></label>
+      <button class="create-space" :disabled="busy" @click="createSpace">创建空间</button>
+
+      <hr />
+
+      <label>或者：填对方给你的邀请码<input v-model="joinCode" placeholder="8 位邀请码，比如 AB3K9P2M" /></label>
+      <button class="join-space" :disabled="busy || !joinCode.trim()" @click="joinSpace">
+        加入 Ta 的空间
+      </button>
+
+      <p v-if="error" class="error">{{ error }}</p>
+    </section>
+
+    <!-- ③ 有空间了：邀请码 + 一列气泡 + 底下的输入框 -->
     <section v-else class="chat">
+      <button class="invite" @click="copyInvite">
+        <span class="invite-name">{{ space.spacename }}</span>
+        <span class="invite-code">{{ space.invite_code }}</span>
+        <span class="invite-hint">{{ copied ? "已复制 ✓" : "点一下复制邀请码" }}</span>
+      </button>
+
       <div ref="scroller" class="thread">
-        <p v-if="!messages.length" class="hint center">
-          问点什么吧，比如「今天几号」。
-        </p>
+        <p v-if="!messages.length" class="hint center">问点什么吧，比如「今天几号」。</p>
 
         <div v-for="(message, index) in messages" :key="index" class="bubble" :class="message.role">
           <div
@@ -165,15 +231,8 @@ onMounted(async () => {
       <p v-if="error" class="error">{{ error }}</p>
 
       <div class="composer">
-        <input
-          v-model="input"
-          placeholder="说点什么…"
-          :disabled="busy"
-          @keyup.enter="send"
-        />
-        <button :disabled="busy || !input.trim()" @click="send">
-          {{ busy ? "…" : "发送" }}
-        </button>
+        <input v-model="input" placeholder="说点什么…" :disabled="busy" @keyup.enter="send" />
+        <button :disabled="busy || !input.trim()" @click="send">{{ busy ? "…" : "发送" }}</button>
       </div>
     </section>
   </main>
@@ -213,6 +272,7 @@ header {
 }
 h1 { font-size: 18px; margin: 0; font-weight: 600; letter-spacing: .02em; }
 .card { display: flex; flex-direction: column; gap: 12px; }
+hr { border: none; border-top: 1px solid var(--line); width: 100%; margin: 4px 0; }
 label { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 14px; }
 input {
   padding: 12px 14px;
@@ -236,6 +296,30 @@ button:disabled { opacity: .45; }
 button.link { background: none; border: none; color: var(--muted); font-weight: 400; padding: 4px; }
 
 .chat { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+
+.invite {
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 10px;
+  align-items: baseline;
+  text-align: left;
+  padding: 10px 14px;
+  background: #12161d;
+  border: 1px solid var(--line);
+  color: var(--text);
+}
+.invite-name { font-size: 14px; color: var(--muted); }
+.invite-code {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+  align-self: center;
+  font: 700 17px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: .12em;
+  color: #fff44f;
+}
+.invite-hint { font-size: 12px; color: var(--muted); }
+
 .thread {
   flex: 1;
   min-height: 0;
@@ -273,9 +357,9 @@ button.link { background: none; border: none; color: var(--muted); font-weight: 
 .composer input { flex: 1; }
 
 /* ── Markdown 渲染出来的东西 ───────────────────────────── */
+.md { white-space: normal; }
 .md > *:first-child { margin-top: 0; }
 .md > *:last-child { margin-bottom: 0; }
-.md { white-space: normal; }
 .md p { margin: 0 0 8px; }
 .md strong { color: #fff; }
 .md ul, .md ol { margin: 6px 0; padding-left: 20px; }

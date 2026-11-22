@@ -1,14 +1,17 @@
 // 跟后端说话的所有代码。
 //
-// 后端地址**从当前页面地址推出来**：页面在 5173，后端在 8000，主机名相同。
-// 这样同一份代码既能在电脑上用（localhost），也能在手机上用（192.168.31.11），
-// 不需要改配置、也不会出现「手机上写死了 localhost」这种坑。
+// 默认走**同源**（空字符串）：页面在 5173，接口请求也打到 5173 的 /api，
+// 由 Vite 的 proxy 转给 8000。这样：
+//   · 浏览器不跨源，CORS 用不上（后端还留着，给直连场景）
+//   · 想把服务暴露出去（隧道 / 反向代理）只需要暴露 5173 一个端口
+//   · 手机、电脑共用一份代码，里面没有任何写死的主机名
+//
+// 打包成 App（Capacitor）时页面不走 Vite，用 VITE_API_BASE 指到后端：
+//   VITE_API_BASE=https://api.example.com pnpm build
 
 import { createSSEParser } from "./sse.js";
 
-const BACKEND_PORT = 8000;
-
-export const API_BASE = `${location.protocol}//${location.hostname}:${BACKEND_PORT}`;
+export const API_BASE = import.meta.env.VITE_API_BASE ?? "";
 
 function token() {
   return localStorage.getItem("token") || "";
@@ -27,7 +30,12 @@ async function request(path, { method = "GET", body, auth = true } = {}) {
   const text = await response.text();
   const data = text ? JSON.parse(text) : null;
   if (!response.ok) {
-    throw new Error(data?.detail || data?.error || `HTTP ${response.status}`);
+    // 把状态码和业务错误码挂到 Error 上：**不要靠匹配报错文字来判断**
+    // （后端的 detail 是中文提示，而 error 是英文码，两种都可能出现）
+    const failure = new Error(data?.detail || data?.error || `HTTP ${response.status}`);
+    failure.status = response.status;
+    failure.code = data?.error;
+    throw failure;
   }
   return data;
 }
@@ -41,8 +49,10 @@ export const api = {
         body: { username, password },
         auth: false,
       });
-    } catch (error) {
-      if (!String(error.message).includes("AlreadyExist")) throw error;
+    } catch (failure) {
+      // 按状态码判断，不按文案：这一行以前写的是 message.includes("AlreadyExist")，
+      // 而后端返回的 message 是中文 detail，于是「第二次登录」直接被当成错误吞掉。
+      if (failure.status !== 409) throw failure;
     }
   },
 
@@ -62,6 +72,14 @@ export const api = {
 
   createSpace(spacename) {
     return request("/api/spaces", { method: "POST", body: { spacename } });
+  },
+
+  /** 凭邀请码加入。已经在这个空间里时后端返回 200，不报错（幂等） */
+  joinSpace(inviteCode) {
+    return request("/api/spaces/join", {
+      method: "POST",
+      body: { invite_code: inviteCode },
+    });
   },
 
   /** 这个空间里的会话，按最近更新排（第一个就是「接着聊」的那个） */
