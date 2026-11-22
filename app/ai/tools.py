@@ -1,0 +1,98 @@
+"""给模型用的工具：目前全是日期。
+
+企划书 6.4 / 9.1 的口径是「日期计算由**确定性**的 Python 函数完成，模型负责
+理解意图、选工具、组织结果」。所以这一层的两条铁律是：
+
+1. **能算的不让模型算。** 模型不知道今天是几号（训练数据里没有），也不擅长
+   跨月跨年的天数推算。让它「算」只能得到看起来很像的错答案。
+2. **出口统一是文本。** 工具返回值最终会变成一条 `ToolMessage.content` 交给
+   模型读，所以这里返回 `str`，而不是 `int` / `date`——省掉一层隐式转换，
+   也让「模型看到的就是测试断言的那串字」。
+
+第三个决定藏在 `handle_tool_error`：模型把 `"10月15日"` 传进来时，
+`date.fromisoformat` 会抛 `ValueError`。**如果这个异常直接往外冒，整个请求
+就 500 了**，而这本来只是模型猜错格式。所以每个工具都设成「把错误信息当作
+工具结果返回」——模型读一句「看不懂这个日期，格式必须是 YYYY-MM-DD」，
+下一步就能自己改对。
+"""
+
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from langchain_core.tools import ToolException, tool
+
+# 情侣用的「今天」是本地日期的今天。用 UTC 会在凌晨 0:00–8:00 之间差一天：
+# 那时候问「今天几号」，UTC 还停在昨天。
+LOCAL_TZ = ZoneInfo("Asia/Shanghai")
+
+_WEEKDAYS = "一二三四五六日"
+
+_FORMAT_HINT = "日期格式必须是 YYYY-MM-DD，例如 2026-11-22"
+
+
+# ── 纯函数：不碰模型、不碰库，可以单独验证 ──────────────────────────
+
+
+def local_today(now: datetime | None = None) -> date:
+    """本地时区的今天。`now` 只为测试留的口子，正常调用不用传。"""
+    return (now or datetime.now(LOCAL_TZ)).astimezone(LOCAL_TZ).date()
+
+
+def parse_date(text: str) -> date:
+    """把 `YYYY-MM-DD` 解析成 date，失败时抛**模型能读懂**的错误。"""
+    try:
+        return date.fromisoformat(text.strip())
+    except (ValueError, AttributeError) as exc:
+        raise ToolException(f"看不懂这个日期：{text!r}。{_FORMAT_HINT}") from exc
+
+
+def format_date(value: date) -> str:
+    """给人也给模型看的日期：ISO 形式 + 星期，省掉模型自己推星期。"""
+    return f"{value.isoformat()}（星期{_WEEKDAYS[value.weekday()]}）"
+
+
+# ── 工具：函数体本身还是纯函数，@tool 只是加上「给模型看的说明书」 ──────────
+
+
+@tool
+def today() -> str:
+    """查今天几号、星期几。
+
+    任何涉及「今天 / 明天 / 这周 / 还有多少天」的问题，先调这个取基准日期。
+    不要自己猜今天是什么日期。
+    """
+    return format_date(local_today())
+
+
+@tool
+def days_between(start: str, end: str) -> str:
+    """计算两个日期相差多少天（end 减 start，end 更早时为负数）。
+
+    Args:
+        start: 起始日期，YYYY-MM-DD
+        end: 结束日期，YYYY-MM-DD
+    """
+    return str((parse_date(end) - parse_date(start)).days)
+
+
+@tool
+def add_days(start: str, days: int) -> str:
+    """从一个日期往后数 N 天，返回那一天的日期。days 为负数时往前数。
+
+    用于「在一起 100 天是哪天」「三周后是哪天」这类问题。
+
+    Args:
+        start: 起始日期，YYYY-MM-DD
+        days: 往后数的天数，可以是负数
+    """
+    return format_date(parse_date(start) + timedelta(days=int(days)))
+
+
+TOOLS = [today, days_between, add_days]
+
+TOOLS_BY_NAME = {each.name: each for each in TOOLS}
+
+# 交给模型的是 schema，不是函数。这里显式开关一次，是为了让「模型猜错格式
+# 不该炸掉整个请求」这条成为代码里的既定行为，而不是靠调用方记得 try/except。
+for _each in TOOLS:
+    _each.handle_tool_error = True
