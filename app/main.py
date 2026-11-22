@@ -1,14 +1,24 @@
 """
 FastAPI 应用入口。
 
+本机开发（只在自己电脑上访问）：
+
     .venv/bin/uvicorn app.main:app --reload
+
+手机测试（手机和电脑同一个 WiFi，手机浏览器访问 http://<电脑局域网 IP>:8000）：
+
+    .venv/bin/uvicorn app.main:app --host 0.0.0.0 --reload
+
+`--host 0.0.0.0` 不是可选项：默认只监听 127.0.0.1，手机上访问不到。
 """
 
+import os
 from contextlib import asynccontextmanager
 
 from app import config
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from contextlib import asynccontextmanager
@@ -48,7 +58,31 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Couple AI", version="0.2.0", lifespan=lifespan)
 
 
-# ② 挂路由
+# ② 跨源：前端和 API 不同源时的「准入」
+#
+# 开发期前端跑在 5173、后端在 8000，浏览器把这两个当成**两个源**：
+# 它会先发一个 OPTIONS 预检问「允许吗」，没有 CORS 头就直接拦掉请求，
+# 前端只会看到一句 "blocked by CORS policy"，和后端日志无关。
+#
+# 为什么用正则而不是穷举：手机要访问的是电脑的**局域网地址**（192.168.x.x），
+# 这个地址随网络环境变（换 WiFi 就变），写死一个会在第二天失效。
+# 部署时用 CORS_ORIGINS 环境变量把允许的来源收紧成真实域名。
+_DEV_ORIGIN_REGEX = (
+    r"http://(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3})(:\d+)?"
+)
+_EXTRA_ORIGINS = [one.strip() for one in os.getenv("CORS_ORIGINS", "").split(",") if one.strip()]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origin_regex=_DEV_ORIGIN_REGEX,
+    allow_origins=_EXTRA_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+# ③ 挂路由
 app.include_router(chat_router, prefix="/api")
 app.include_router(auth_router, prefix="/api")
 app.include_router(spaces_router, prefix="/api")
@@ -56,7 +90,7 @@ app.include_router(conversations_router, prefix="/api")
 app.include_router(memories_router, prefix="/api")
 
 
-# ③ 注册异常处理
+# ④ 注册异常处理
 @app.exception_handler(SpaceNotFound)
 def _space_not_found(request, exc):
     return JSONResponse(status_code=404, content={"error": "SpaceNotFound", "detail": str(exc)})
