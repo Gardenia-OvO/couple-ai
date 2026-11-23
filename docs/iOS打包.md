@@ -176,6 +176,7 @@ xcodebuild -exportArchive \
 | 7 天后突然打不开 | 免费签名过期 | Xcode 重新 Run |
 | Archive 报 `No account for team` | Xcode 没登录 Apple ID | Settings → Accounts |
 | SPM 解析失败（第一次打开卡在 Resolving） | 要联网拉 `capacitor-swift-pm` | 挂代理或换网络；包已经钉死 8.6.2 |
+| Xcode 登录报「发生未知错误」 | `AKAuthenticationError -7003` / `-7027`：AuthKit 连不上账号服务或拿不到 IDS 证书，**不是密码问题** | 先看日志：`log show --last 5m --predicate 'process == "akd"'`。常见诱因是代理/TUN 还在、APNS 反复断连（2FA 走不通）。关掉 Clash 的「系统代理」和「TUN 模式」**再**退出应用，换稳定网络；`identity.apple.com`、`gsa.apple.com` 必须能解析 |
 
 ---
 
