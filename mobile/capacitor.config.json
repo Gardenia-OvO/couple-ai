@@ -3,6 +3,7 @@
   "appName": "Couple AI",
   "webDir": "dist",
   "server": {
-    "androidScheme": "http"
+    "androidScheme": "http",
+    "iosScheme": "http"
   }
 }

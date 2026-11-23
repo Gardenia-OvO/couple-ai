@@ -16,8 +16,8 @@
 个人资料和空间资料的分工：**手机号只在个人资料里出现**，空间资料的成员卡片只带
 昵称 / 头像 / 生日 / 爱好。两个人同处一个空间，不代表手机号该互相可见。
 
-技术上是 Vue 3 + Vite 的普通单页应用，用 Capacitor 套壳出安卓安装包
-（同一份代码，不重写）。
+技术上是 Vue 3 + Vite 的普通单页应用，用 Capacitor 套壳出安卓 / iOS 安装包
+（同一份代码，不重写）。iOS 工程在 `ios/`，出包步骤见 [`docs/iOS打包.md`](../docs/iOS打包.md)。
 
 ## 怎么跑
 
@@ -123,7 +123,7 @@ env -u NO_PROXY -u no_proxy .venv/bin/python scripts/smoke_mobile_api.py
 
 | 缺 | 影响 | 什么时候补 |
 | :--- | :--- | :--- |
-| **iOS 没打过包** | 代码是同一份，但没有 `mobile/ios` 工程；要 Mac + Xcode 签名才能出包 | 有 iPhone 要装的时候 |
+| **iOS 没编译过** | 工程已经生成了（`mobile/ios`，Capacitor 8 + SPM，Info.plist 权限/方向都配好），但这台机器没装 Xcode，所以没编译、没在模拟器或真机上跑过 | 装好 Xcode 就能出包，步骤见 [`docs/iOS打包.md`](../docs/iOS打包.md) |
 | **手机号没有短信验证** | 目前只做格式校验 + 唯一性；没有验证码，也没接运营商。测试期允许不绑，正式环境要补验证 | 把测试账号换成真实手机号之前 |
 | HTTPS | 局域网 `http://` 下 Chrome 不给真正的 PWA 安装（Service Worker 被禁） | 要真安装包时用 Capacitor，WebView 里是 localhost，不受此限 |
 | 用户名大小写 | `Ming` 和 `ming` 是两个账号（后端有意没做大小写归一） | 要放开给陌生人注册时 |
