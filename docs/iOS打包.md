@@ -34,6 +34,14 @@ mobile/ios/
 
 ## 二、装 Xcode（一次性，约 10GB）
 
+> **Xcode 26 起，iOS SDK 不再随 Xcode 打包**，要在 Xcode → Settings → Components 里
+> 单独装「iOS 26.x」平台（约 10.5GB）。没装的话，连真机编译都会报
+> `iOS 26.2 is not installed`——不是只有模拟器受影响。
+>
+> 这一步下载走 Apple 的 `gdmf.apple.com`（MobileAsset 服务）。如果代理把它拦了，
+> 症状是 `Failed fetching catalog for assetType (com.apple.MobileAsset.iOSSimulatorRuntime)`，
+> 处理办法：在代理里把 `*.apple.com` 放直连/换个节点，或换网络重试。
+
 ```bash
 # 装完（App Store 搜 Xcode，最省事）之后：
 sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
@@ -78,6 +86,38 @@ VITE_API_BASE=http://192.168.31.11:8000 pnpm build && npx cap sync ios
 6. 第一次打开 App 会弹「本地网络」权限，**必须允许**。拒绝之后表现是「一直转圈」，而且不会再弹第二次（要去 设置 → 隐私 → 本地网络 里手动开）
 
 免费账号的限制：签名 **7 天**过期，过期后 App 打不开，重新在 Xcode 里 Run 一次即可；同时最多 3 个自签 App。
+
+---
+
+## 四点五、命令行构建（可选，CI 用）
+
+工程里带了一份**共享 scheme**（`ios/App/App.xcodeproj/xcshareddata/xcschemes/App.xcscheme`）
+和 `Package.resolved`（钉住 capacitor-swift-pm 8.6.2），所以 `xcodebuild -scheme App` 能直接用：
+
+```bash
+cd mobile
+pnpm build && npx cap sync ios
+xcodebuild -project ios/App/App.xcodeproj -scheme App \
+  -configuration Debug -destination 'generic/platform=iOS' \
+  -derivedDataPath /tmp/ios-build CODE_SIGNING_ALLOWED=NO build
+```
+
+`-derivedDataPath` 不能省：默认的 `~/Library/Developer/Xcode/DerivedData` 在受限环境里
+（比如沙箱中的自动化）可能写不进去。
+
+如果 SPM 拉 `capacitor-swift-pm` 时 GitHub 不通，两条绕法（本机验证过）：
+
+```bash
+# 1) git 走镜像（只对 git 克隆有效）
+cat > /tmp/gitconfig <<'EOF'
+[url "https://ghproxy.net/https://github.com/"]
+	insteadOf = https://github.com/
+EOF
+GIT_CONFIG_GLOBAL=/tmp/gitconfig xcodebuild ...
+
+# 2) 二进制 xcframework 不走 git，要手动下好塞进 SwiftPM 缓存：
+#    ~/Library/Caches/org.swift.swiftpm/artifacts/<Package.swift 里的 checksum>
+```
 
 ---
 
