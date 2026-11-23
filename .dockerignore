@@ -1,0 +1,13 @@
+# 别把这些东西塞进镜像：体积大、含密钥、或者根本不该有
+.venv/
+.git/
+.idea/
+.pytest_cache/
+.pnpm-store/
+.tools/
+data/
+工作日志/
+mobile/
+*.db
+*.apk
+.env
