@@ -374,19 +374,29 @@ def leave_space(session, *, user_id: int, space_id: int) -> bool:
         session.commit()
         return False
 
-    # 最后一个人：清掉这个空间的所有从属数据。顺序是「子表 → 父表」，
-    # 虽然 SQLite 默认不开外键，但换成 MySQL 之后这个顺序就是必须的。
-    for conversation in session.exec(
+    # 最后一个人：清掉这个空间的所有从属数据。
+    #
+    # 这里必须**分三段 flush**，不能一把全 `session.delete()` 再 commit：
+    # SQLAlchemy 的删除顺序是按 `relationship()` 排的，而本项目的模型里
+    # 一个关系都没声明（只有外键列）。没有关系可依时，它会把父表先删掉——
+    # 表现就是 `DELETE FROM couple_spaces` 先发出去，子表还在，外键报错。
+    #
+    # 顺序：消息（挂在会话上）→ 会话和记忆（挂在空间上）→ 空间。
+    conversations = session.exec(
         select(Conversation).where(Conversation.space_id == space_id)
-    ).all():
+    ).all()
+    for conversation in conversations:
         for message in session.exec(
             select(Message).where(Message.conversation_id == conversation.id)
         ).all():
             session.delete(message)
-        session.delete(conversation)
+    session.flush()
 
+    for conversation in conversations:
+        session.delete(conversation)
     for memory in session.exec(select(Memory).where(Memory.space_id == space_id)).all():
         session.delete(memory)
+    session.flush()
 
     session.delete(space)
     session.commit()

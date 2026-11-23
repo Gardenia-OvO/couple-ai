@@ -17,7 +17,7 @@ from sqlmodel import select
 from app.models import Conversation, Message
 from app.security import create_token
 
-from tests.helpers import TEST_SECRET, auth, make_stream
+from tests.helpers import TEST_SECRET, auth, delete_user_cascade, make_stream
 
 
 def headers_for(demo, who: str) -> dict:
@@ -149,11 +149,8 @@ def test_me_never_leaks_password_hash(client, demo):
 def test_me_after_user_is_gone_is_401(client, demo, session):
     """token 还没过期、人已经没了：回 401 让客户端回登录页，
     而不是拿着一个指向空气的身份继续请求。"""
-    from app.models import User
-
     token = create_token(demo["lan"], TEST_SECRET)
-    session.delete(session.get(User, demo["lan"]))
-    session.commit()
+    delete_user_cascade(session, demo["lan"])
 
     assert client.get("/api/auth/me", headers=auth(token)).status_code == 401
 

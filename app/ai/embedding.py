@@ -29,6 +29,10 @@ MODEL_NAME = "BAAI/bge-small-zh-v1.5"
 
 BACKEND = os.environ.get("EMBED_BACKEND", "fastembed")
 
+# 模型缓存放哪。fastembed 默认落在系统临时目录（/tmp/fastembed_cache）——
+# 容器一重建就没了，下次启动要重下 95MB。部署时用这个变量指到持久卷上。
+CACHE_DIR = os.environ.get("FASTEMBED_CACHE", "")
+
 # 两个后端的维度必须各自固定：它可以随后端变，但不可以在同一后端里变。
 EMBED_DIM = 512 if BACKEND == "fastembed" else 64
 
@@ -41,7 +45,7 @@ def _get_model():
     if _model is None:
         from fastembed import TextEmbedding
 
-        _model = TextEmbedding(model_name=MODEL_NAME)
+        _model = TextEmbedding(model_name=MODEL_NAME, cache_dir=CACHE_DIR or None)
     return _model
 
 

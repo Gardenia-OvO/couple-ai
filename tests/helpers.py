@@ -134,3 +134,37 @@ def describe(messages):
 def auth(token: str) -> dict:
     """Authorization 请求头。两个以上测试文件要用，就别各写一遍。"""
     return {"Authorization": f"Bearer {token}"}
+
+
+def delete_user_cascade(session, user_id: int) -> None:
+    """把一个人和他留下的所有行删干净，顺序「子表 → 父表」。
+
+    生产代码没有「注销账号」，这个工具只给测试用：要造出「token 还在、人已经
+    没了」的状态，就必须真的把人删掉。外键打开后，直接 `session.delete(user)`
+    会被 users 上的一堆引用挡住。
+
+    用 bulk DELETE（每条语句立刻发出去）而不是 ORM 的 `session.delete()`：
+    后者要等 commit 才发 SQL，而 SQLAlchemy 在没有 `relationship()` 时
+    不保证父表/子表的删除顺序（`leave_space` 里踩过同一个坑）。
+    """
+    from sqlalchemy import delete, update
+
+    from app.models import (
+        Conversation,
+        CoupleSpace,
+        Memory,
+        Message,
+        RefreshToken,
+        SpaceMember,
+        User,
+    )
+
+    session.exec(delete(Message).where(Message.user_id == user_id))
+    session.exec(delete(RefreshToken).where(RefreshToken.user_id == user_id))
+    session.exec(delete(Memory).where(Memory.created_by == user_id))
+    session.exec(delete(SpaceMember).where(SpaceMember.user_id == user_id))
+    # 这两列是可空的「谁建的」，把引用置空比删别人的数据更合适
+    session.exec(update(Conversation).where(Conversation.created_by == user_id).values(created_by=None))
+    session.exec(update(CoupleSpace).where(CoupleSpace.created_by == user_id).values(created_by=None))
+    session.exec(delete(User).where(User.id == user_id))
+    session.commit()

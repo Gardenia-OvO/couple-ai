@@ -1,8 +1,28 @@
-"""数据库模型。"""
+"""数据库模型。
+
+关于列类型：SQLModel 把 `str` 映射成 `VARCHAR(255)`（AutoString 的默认值）。
+SQLite 不检查长度，所以开发期怎么都看不出来；换 MySQL 之后 255 就是**硬上限**，
+超了整条插入失败（严格模式下报 `Data too long`，不是截断）。
+
+因此凡是「长度由用户或模型决定」的字段都显式指定类型：
+
+- `CONTENT`：普通长文本（一条回答、一条记忆、一段简介）
+- `BLOB_TEXT`：可能到几百 KB 的文本（头像的 data URL），MySQL 要用 MEDIUMTEXT，
+  因为 TEXT 的上限只有 64KB
+
+`with_variant` 让同一个字段在两种库上各取各的类型，模型里不出现方言分支。
+"""
 
 from datetime import datetime, timezone
-from sqlalchemy import UniqueConstraint
+
+from sqlalchemy import Text, UniqueConstraint
+from sqlalchemy.dialects.mysql import MEDIUMTEXT
 from sqlmodel import Field, SQLModel
+
+# 回答 / 记忆 / 简介这类正文：MySQL 的 TEXT 够用（64KB）
+CONTENT = Text()
+# 头像 data URL（后端上限 256KB）：MySQL 的 TEXT 装不下，要 MEDIUMTEXT（16MB）
+BLOB_TEXT = Text().with_variant(MEDIUMTEXT(), "mysql")
 
 def utcnow() -> datetime:
     """
@@ -27,9 +47,9 @@ class User(SQLModel, table=True):
     phone: str | None = Field(default=None, unique=True, index=True)
     # 头像存 data URL（前端压到 320×320 的 JPEG），不引对象存储。
     # 只接受 png/jpeg/webp 的 data:image，不接受 SVG——SVG 能带脚本。
-    avatar: str = Field(default="")
+    avatar: str = Field(default="", sa_type=BLOB_TEXT)
     birthday: str = Field(default="")          # YYYY-MM-DD，空串表示没填
-    hobbies: str = Field(default="")           # 自由文本，空串表示没填
+    hobbies: str = Field(default="", sa_type=CONTENT)  # 自由文本，空串表示没填
     created_at: datetime = Field(default_factory = utcnow)
     password_hash: str = Field(default="")
 
@@ -44,7 +64,7 @@ class CoupleSpace(SQLModel, table=True):
     # 空间资料：两个人共享、都能改。纪念日同样用 YYYY-MM-DD 字符串，
     # 空串表示没填——不引入 date 类型是为了和 birthday 保持同一种读写口径。
     anniversary: str = Field(default="")
-    description: str = Field(default="")
+    description: str = Field(default="", sa_type=CONTENT)
     created_at: datetime = Field(default_factory = utcnow)
     created_by: int | None = Field(default=None, foreign_key="users.id")
 
@@ -80,7 +100,7 @@ class Message(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     conversation_id: int = Field(foreign_key="conversations.id", index=True)
     role: str
-    content: str
+    content: str = Field(sa_type=CONTENT)
     # 说话的人。只有 role="user" 的行才有值——AI 那条不挂在某个人名下，
     # 它是这个空间的共同产物。这一列加上之前写的旧行留空，前端把它当
     # 「不知道是谁」，不猜。
@@ -96,7 +116,7 @@ class Memory(SQLModel, table=True):
 
     id: int | None = Field(default=None, primary_key=True)
     space_id: int = Field(foreign_key="couple_spaces.id", index=True)
-    content: str
+    content: str = Field(sa_type=CONTENT)
     category: str = Field(default="其他")
     created_by: int | None = Field(default=None, foreign_key="users.id")
     created_at: datetime = Field(default_factory=utcnow)

@@ -18,7 +18,7 @@ from sqlmodel import select
 from app.models import RefreshToken, User, utcnow
 from app.security import ACCESS_TOKEN_TTL, REFRESH_TOKEN_TTL, create_token
 
-from tests.helpers import TEST_SECRET, auth
+from tests.helpers import TEST_SECRET, auth, delete_user_cascade
 
 
 PASSWORD = "couple2026"
@@ -185,8 +185,7 @@ def test_refresh_after_user_is_deleted_is_401(client, session):
     body = login(client)
 
     user = session.exec(select(User).where(User.username == "ming")).first()
-    session.delete(user)
-    session.commit()
+    delete_user_cascade(session, user.id)
 
     assert refresh(client, body["refresh_token"]).status_code == 401
 

@@ -1,4 +1,4 @@
-# 直接依赖（import 得到的），版本钉在 2026-11-22 实际跑通的那一套。
+# 直接依赖（import 得到的），版本钉在 2026-11-23 实际跑通的那一套。
 #
 # 只记直接依赖：langchain-openai / chromadb / fastembed 各自拖几十个传递依赖，
 # 全写进来第二天就没人对得上了。要精确复现环境用 `pip freeze`，要能装起来用这份。
@@ -10,6 +10,7 @@
 fastapi==0.143.3
 uvicorn==0.54.0
 sqlmodel==0.0.48          # 拖 sqlalchemy 2.x + pydantic 2.x
+pymysql==2.2.8            # MySQL 驱动（部署用；开发走 SQLite 时不会 import 它）
 
 # ── 模型与检索 ───────────────────────────────────────────────
 langchain-core==1.6.10
