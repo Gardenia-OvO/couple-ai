@@ -4,8 +4,16 @@
 <dict>
   <key>CAPACITOR_DEBUG</key>
 	<string>$(CAPACITOR_DEBUG)</string>
+	<!-- WKWebView 按这份本地化列表决定「要不要加载中文字体」。
+	     只写 en 时，页面里的中文会全部渲染成 ?（拉丁字母正常），
+	     真机和模拟器都一样，所以这里必须声明 zh-Hans。 -->
 	<key>CFBundleDevelopmentRegion</key>
-	<string>en</string>
+	<string>zh_CN</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>zh-Hans</string>
+		<string>en</string>
+	</array>
 	<key>CFBundleDisplayName</key>
         <string>Couple AI</string>
 	<key>CFBundleExecutable</key>

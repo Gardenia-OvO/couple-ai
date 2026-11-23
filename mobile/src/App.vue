@@ -811,7 +811,10 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--ink);
-  font: 16px/1.65 -apple-system, "PingFang SC", "Hiragino Sans GB", sans-serif;
+  /* 不要用 -apple-system / system-ui 打头：iOS 的 WKWebView 会选中
+     一个不含中日韩字形的系统字体，且不触发回退，页面中文全变 [?]。
+     直接点名中文字体，最后用通用 sans-serif 兜底。 */
+  font: 16px/1.65 "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
 }
 main {
   max-width: 560px;

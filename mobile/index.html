@@ -8,6 +8,18 @@
     <link rel="icon" type="image/png" href="/favicon.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>Couple AI</title>
+    <style>
+      /* WKWebView（iOS App 内）不会自动做中文字体回退：不显式指定中文字体时，
+         页面上的中文会全渲染成 [?]。这里把 iOS / Android / Windows 的中文字体
+         都列上，哪个存在用哪个。 */
+      html,
+      body {
+        /* 不能用 -apple-system / system-ui：WKWebView 会选中没有中文字形的
+           系统字体且不回落，页面中文全变 [?]。点名中文字体 + 通用兜底。 */
+        font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+          "Noto Sans CJK SC", sans-serif;
+      }
+    </style>
   </head>
   <body>
     <div id="app"></div>
