@@ -151,6 +151,19 @@ xcodebuild -exportArchive \
 
 ---
 
+## 五点五、本机实测记录（2026-11-23）
+
+这台机器上真跑通了「编译 → 模拟器运行」，过程和结论记在这里，换机器时能省几小时：
+
+| 事项 | 结论 |
+| :--- | :--- |
+| 编译 | `xcodebuild -scheme App -destination 'platform=iOS Simulator,name=iPhone 17' CODE_SIGNING_ALLOWED=NO` → BUILD SUCCEEDED |
+| 跑起来 | `xcrun simctl boot "iPhone 17"` → `simctl install booted <App.app>` → `simctl launch booted ai.couple.app` |
+| 中文显示 | 曾是整页 `[?]`。根因是字体栈以 `-apple-system` / `system-ui` 打头，WKWebView 选中无中文字形的系统字体且不回退。已改成点名 `"PingFang SC"` 等 + `sans-serif` 兜底 |
+| 屏幕截图 | `xcrun simctl io booted screenshot shot.png`（可直接看图验收） |
+| 平台包 | Xcode 26 不带 iOS SDK，必须 `xcodebuild -downloadPlatform iOS`（8.4GB）。失败时报 `Failed fetching catalog…`，通常是 `gdmf.apple.com` 不可达 |
+| 依赖拉取 | GitHub 不通时：git 走 `ghproxy.net` 镜像；两个 `.xcframework.zip` 手动下载后按 **checksum** 放进 `~/Library/Caches/org.swift.swiftpm/artifacts/` |
+
 ## 六、首次构建最可能踩的坑
 
 | 现象 | 原因 | 处理 |

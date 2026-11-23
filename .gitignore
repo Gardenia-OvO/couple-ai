@@ -27,3 +27,6 @@ mobile/android/capacitor-cordova-android-plugins/build/
 
 # 打出来的安装包（体积大，用 README 里的命令重新生成）
 *.apk
+
+# iOS 构建产物（未签名的 .ipa，装不上，只用于签名/留档）
+build-ios/
