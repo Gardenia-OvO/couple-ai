@@ -1,5 +1,5 @@
 {
-  "appId": "ai.couple.app",
+  "appId": "com.hzaychik.coupleai",
   "appName": "Couple AI",
   "webDir": "dist",
   "server": {
