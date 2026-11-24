@@ -123,7 +123,7 @@ env -u NO_PROXY -u no_proxy .venv/bin/python scripts/smoke_mobile_api.py
 
 | 缺 | 影响 | 什么时候补 |
 | :--- | :--- | :--- |
-| **iOS 没编译过** | 工程已经生成了（`mobile/ios`，Capacitor 8 + SPM，Info.plist 权限/方向都配好），但这台机器没装 Xcode，所以没编译、没在模拟器或真机上跑过 | 装好 Xcode 就能出包，步骤见 [`docs/iOS打包.md`](../docs/iOS打包.md) |
+| **iOS 没上过真机** | 工程（`mobile/ios`，Capacitor 8 + SPM）已在 Xcode 26.3 下编译通过、iPhone 17 模拟器跑通，中文 `[?]` 已修，免费签名身份（Team `CXV435QY7Z`）也就绪；**只差插上 iPhone 装一次**——免费 Team 里还没有设备，所以没有描述文件 | iPhone 到手当天，步骤见 [`docs/iOS打包.md`](../docs/iOS打包.md) 第四节 / 第八节 |
 | **手机号没有短信验证** | 目前只做格式校验 + 唯一性；没有验证码，也没接运营商。测试期允许不绑，正式环境要补验证 | 把测试账号换成真实手机号之前 |
 | HTTPS | 局域网 `http://` 下 Chrome 不给真正的 PWA 安装（Service Worker 被禁） | 要真安装包时用 Capacitor，WebView 里是 localhost，不受此限 |
 | 用户名大小写 | `Ming` 和 `ming` 是两个账号（后端有意没做大小写归一） | 要放开给陌生人注册时 |
