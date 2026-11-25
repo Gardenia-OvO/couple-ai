@@ -10,7 +10,9 @@
 fastapi==0.143.3
 uvicorn==0.54.0
 sqlmodel==0.0.48          # 拖 sqlalchemy 2.x + pydantic 2.x
-pymysql==2.2.8            # MySQL 驱动（部署用；开发走 SQLite 时不会 import 它）
+pymysql==1.2.4            # MySQL 驱动（部署用；开发走 SQLite 时不会 import 它）
+                          # ↑ 原写 2.2.8，PyPI 上没有这个版本（当时最高 1.2.4），
+                          #   装环境会直接 No matching distribution 卡住
 
 # ── 模型与检索 ───────────────────────────────────────────────
 langchain-core==1.6.10
@@ -22,3 +24,4 @@ numpy==2.5.5
 # ── 其它 ─────────────────────────────────────────────────────
 python-dotenv==1.2.4
 pytest==9.1.1
+tzdata==2026.6            # Windows 没有系统时区库，缺它启动即 ZoneInfoNotFoundError

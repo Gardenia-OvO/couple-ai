@@ -3,8 +3,6 @@
 不看模型答了什么，只看我们发给模型的消息——
 因为模型的回答带随机性，而消息列表完全由我们控制
 """
-from langchain.agents import factory
-
 from app.services.chat_service import send_message
 from tests.helpers import describe, make_stream
 
