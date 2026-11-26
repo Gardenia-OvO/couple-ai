@@ -85,9 +85,3 @@ export function splitBirthday(value) {
     day: String(Number(matched[3])),
   };
 }
-
-/** 只选了一部分（比如只挑了年）——界面要提示「这样保存会丢」 */
-export function isPartial({ year, month, day }) {
-  const picked = [year, month, day].filter(Boolean).length;
-  return picked > 0 && picked < 3;
-}

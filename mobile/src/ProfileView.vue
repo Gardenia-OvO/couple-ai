@@ -10,12 +10,12 @@
 import { computed, reactive, ref, watch } from "vue";
 
 import AvatarCropper from "./AvatarCropper.vue";
+import BirthdaySelect from "./BirthdaySelect.vue";
 import { api } from "./api.js";
 import {
   clampDay,
   composeBirthday,
   dayOptions,
-  isPartial,
   monthOptions,
   splitBirthday,
   yearOptions,
@@ -81,10 +81,13 @@ const YEARS = yearOptions(TODAY);
 const monthList = computed(() => monthOptions(birthYear.value, TODAY));
 const dayList = computed(() => dayOptions(birthYear.value, birthMonth.value, TODAY));
 
-// 只选了一半（比如只挑了年）时给个提示：保存时会被拦下来，
-// 不提示的话用户会以为「选了年就算填了」。
-const birthdayPartial = computed(() =>
-  isPartial({ year: birthYear.value, month: birthMonth.value, day: birthDay.value }),
+// 下拉里只有真实的值：「年 / 月 / 日」是没选时的占位文字，不是一行选项
+const yearChoices = YEARS.map((year) => ({ value: String(year), label: String(year) }));
+const monthChoices = computed(() =>
+  monthList.value.map((month) => ({ value: String(month), label: `${month} 月` })),
+);
+const dayChoices = computed(() =>
+  dayList.value.map((day) => ({ value: String(day), label: `${day} 日` })),
 );
 
 function syncBirthday() {
@@ -176,7 +179,13 @@ async function saveProfile() {
   }
   const birthdayPicked = [birthYear.value, birthMonth.value, birthDay.value].filter(Boolean).length;
   if (birthdayPicked !== 0 && birthdayPicked !== 3) {
-    error.value = "生日要么不填，要么年月日都选上";
+    // 后端只收完整日期或空串：半个日期要么当场说清楚缺什么，要么就被静默丢掉
+    const missing = [
+      birthYear.value ? "" : "年",
+      birthMonth.value ? "" : "月",
+      birthDay.value ? "" : "日",
+    ].filter(Boolean);
+    error.value = `生日还差「${missing.join("、")}」没选`;
     return;
   }
 
@@ -393,36 +402,30 @@ async function changePassword() {
           <em class="badge optional">可选</em>
         </span>
         <div class="birthday-row">
-          <select v-model="birthYear" aria-label="出生年份" @change="onYearChange">
-            <option value="">年</option>
-            <option v-for="year in YEARS" :key="year" :value="String(year)">{{ year }}</option>
-          </select>
-          <select
+          <BirthdaySelect
+            v-model="birthYear"
+            :options="yearChoices"
+            placeholder="年"
+            label="出生年份"
+            @change="onYearChange"
+          />
+          <BirthdaySelect
             v-model="birthMonth"
-            aria-label="出生月份"
+            :options="monthChoices"
+            placeholder="月"
+            label="出生月份"
             :disabled="!birthYear"
             @change="onMonthChange"
-          >
-            <option value="">月</option>
-            <option v-for="month in monthList" :key="month" :value="String(month)">
-              {{ month }} 月
-            </option>
-          </select>
-          <select
+          />
+          <BirthdaySelect
             v-model="birthDay"
-            aria-label="出生日"
+            :options="dayChoices"
+            placeholder="日"
+            label="出生日"
             :disabled="!birthMonth"
             @change="onDayChange"
-          >
-            <option value="">日</option>
-            <option v-for="day in dayList" :key="day" :value="String(day)">
-              {{ day }} 日
-            </option>
-          </select>
+          />
         </div>
-        <small v-if="birthdayPartial" class="warn">年月日要都选上才算填了生日，只选一半保存会丢掉。</small>
-        <small v-else-if="form.birthday">已填：{{ form.birthday }}（可以只清掉「年」来取消填写）</small>
-        <small v-else>伴侣可以在空间资料里看到，用来记生日和生日提醒。</small>
       </div>
 
       <label>
@@ -564,7 +567,6 @@ async function changePassword() {
 .page-head p { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.7; }
 .space-line { margin: 0; font-size: 13px; color: var(--muted); }
 .space-line strong { color: var(--ink); font-weight: 600; }
-.warn { color: #b4552e; }
 
 .card {
   display: flex;
@@ -576,7 +578,6 @@ async function changePassword() {
 }
 .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .section-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
-
 .avatar-row { display: flex; align-items: center; gap: 14px; }
 .avatar {
   flex: none;
@@ -598,10 +599,9 @@ async function changePassword() {
 .file { display: none; }
 
 label { display: flex; flex-direction: column; gap: 6px; }
-/* 生日那一组不是单个控件，用 div 代替 label（label 里套三个 select 语义不对） */
+/* 生日那一组不是单个控件，用 div 代替 label（label 里套三个下拉语义不对） */
 .field { display: flex; flex-direction: column; gap: 6px; }
 .birthday-row { display: flex; gap: 10px; }
-.birthday-row select { flex: 1; min-width: 0; }
 select {
   width: 100%;
   padding: 10px 2px;

@@ -11,7 +11,6 @@ import {
   composeBirthday,
   dayOptions,
   daysInMonth,
-  isPartial,
   monthOptions,
   splitBirthday,
   yearOptions,
@@ -71,11 +70,4 @@ test("splitBirthday：后端存的日期回填成三个下拉的值", () => {
   assert.deepEqual(splitBirthday(""), { year: "", month: "", day: "" });
   assert.deepEqual(splitBirthday("1998-3-7"), { year: "", month: "", day: "" }); // 脏数据当没填
   assert.deepEqual(splitBirthday(undefined), { year: "", month: "", day: "" });
-});
-
-test("isPartial：只选了一半要提示（保存时会被拦）", () => {
-  assert.equal(isPartial({ year: "2000", month: "", day: "" }), true);
-  assert.equal(isPartial({ year: "2000", month: "5", day: "" }), true);
-  assert.equal(isPartial({ year: "2000", month: "5", day: "31" }), false);
-  assert.equal(isPartial({ year: "", month: "", day: "" }), false); // 完全不填是合法的
 });
