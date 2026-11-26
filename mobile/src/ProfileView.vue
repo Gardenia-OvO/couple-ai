@@ -9,7 +9,17 @@
 <script setup>
 import { computed, reactive, ref, watch } from "vue";
 
+import AvatarCropper from "./AvatarCropper.vue";
 import { api } from "./api.js";
+import {
+  clampDay,
+  composeBirthday,
+  dayOptions,
+  isPartial,
+  monthOptions,
+  splitBirthday,
+  yearOptions,
+} from "./birthday.js";
 
 const props = defineProps({
   me: { type: Object, default: null },
@@ -35,6 +45,9 @@ const error = ref("");
 const notice = ref("");
 const fileInput = ref(null);
 
+// 裁剪弹层：cropSrc 有值就是打开状态
+const cropSrc = ref("");
+
 const inviteCode = ref("");
 const joining = ref(false);
 const joinError = ref("");
@@ -49,11 +62,82 @@ const PASSWORD_GROUPS = [/[A-Za-z]/, /[A-Z]/, /[a-z]/, /[0-9]/];
 const NEW_PASSWORD_RULE = "密码至少需要包含英文字符、大写英文字母、小写英文字母、数字中的三项";
 const PHONE_PATTERN = /^1[3-9]\d{9}$/;
 
+// ── 生日：年 / 月 / 日 三个下拉 ──────────────────────────────
+//
+// 原来用 <input type="date">：iOS 弹滚轮、Android 弹日历、桌面弹日期面板，
+// 三套交互各写各的，年份还常常要翻很久。拆成三个 select：
+//   · 年份从今年倒着排到 1900（出生年通常离今年远，倒序才不用翻）
+//   · 日按当月天数给，闰年二月自动 29 天
+//   · 今年只给到本月 / 今天，不让用户选出后端会拒绝的未来日期
+// 规则本身在 birthday.js 里（test/birthday.test.mjs 有单测）。
+const TODAY = new Date();
+
+const birthYear = ref("");
+const birthMonth = ref("");
+const birthDay = ref("");
+
+const YEARS = yearOptions(TODAY);
+
+const monthList = computed(() => monthOptions(birthYear.value, TODAY));
+const dayList = computed(() => dayOptions(birthYear.value, birthMonth.value, TODAY));
+
+// 只选了一半（比如只挑了年）时给个提示：保存时会被拦下来，
+// 不提示的话用户会以为「选了年就算填了」。
+const birthdayPartial = computed(() =>
+  isPartial({ year: birthYear.value, month: birthMonth.value, day: birthDay.value }),
+);
+
+function syncBirthday() {
+  form.birthday = composeBirthday({
+    year: birthYear.value,
+    month: birthMonth.value,
+    day: birthDay.value,
+  });
+}
+
+// 年月一换，原来选的「31 日」可能已经不存在了：夹到当月最后一天
+function keepDayInMonth() {
+  birthDay.value = clampDay(birthDay.value, birthYear.value, birthMonth.value, TODAY);
+}
+
+function onYearChange() {
+  if (!birthYear.value) {
+    // 清空年份 = 整个生日不填，月和日一起收掉，免得留下「没有年却有月」的组合
+    birthMonth.value = "";
+    birthDay.value = "";
+    syncBirthday();
+    return;
+  }
+  if (birthMonth.value && !monthList.value.includes(Number(birthMonth.value))) {
+    birthMonth.value = String(monthList.value[monthList.value.length - 1]);
+  }
+  keepDayInMonth();
+  syncBirthday();
+}
+
+function onMonthChange() {
+  if (!birthMonth.value) {
+    birthDay.value = "";
+    syncBirthday();
+    return;
+  }
+  keepDayInMonth();
+  syncBirthday();
+}
+
+function onDayChange() {
+  syncBirthday();
+}
+
 function syncFrom(me) {
   form.display_name = me?.display_name || me?.username || "";
   form.phone = me?.phone || "";
   form.avatar = me?.avatar || "";
   form.birthday = me?.birthday || "";
+  const parts = splitBirthday(form.birthday);
+  birthYear.value = parts.year;
+  birthMonth.value = parts.month;
+  birthDay.value = parts.day;
   form.hobbies = me?.hobbies || "";
 }
 
@@ -88,6 +172,11 @@ async function saveProfile() {
   }
   if (phoneInvalid(normalizePhone(form.phone))) {
     error.value = "手机号格式不对：11 位、1 开头";
+    return;
+  }
+  const birthdayPicked = [birthYear.value, birthMonth.value, birthDay.value].filter(Boolean).length;
+  if (birthdayPicked !== 0 && birthdayPicked !== 3) {
+    error.value = "生日要么不填，要么年月日都选上";
     return;
   }
 
@@ -149,10 +238,11 @@ function describeError(e) {
   return e.message || "保存失败";
 }
 
-// ── 头像：选文件 → canvas 压到 320×320 JPEG → data URL ────────
+// ── 头像：选文件 → 自己裁剪 → 320×320 JPEG data URL ─────────────
 //
-// 不把原图直接塞进请求：手机照片动辄几 MB，而头像最多显示 64px。
-// 压缩放在前端做，后端只收一个 256KB 以内的 data URL。
+// 以前是「直接取中心方形」压到 320×320：构图全交给运气，人像经常被切掉半个头。
+// 现在选完文件先弹裁剪层（AvatarCropper），拖到哪里、放多大由用户定。
+// 裁剪和压缩都放在前端做，后端只收一个 256KB 以内的 data URL。
 
 function chooseAvatar() {
   fileInput.value?.click();
@@ -171,34 +261,27 @@ function onAvatarPicked(event) {
     error.value = "图片太大了，选 8MB 以内的";
     return;
   }
+  // object URL 不用把几 MB 的图读成 base64，交给弹层里的 <img> 解码
+  cropSrc.value = URL.createObjectURL(file);
+}
 
-  const reader = new FileReader();
-  reader.onerror = () => (error.value = "这张图读不出来，换一张试试");
-  reader.onload = () => {
-    const image = new Image();
-    image.onerror = () => (error.value = "这张图读不出来，换一张试试");
-    image.onload = () => {
-      const side = Math.min(image.width, image.height);
-      const canvas = document.createElement("canvas");
-      canvas.width = 320;
-      canvas.height = 320;
-      const context = canvas.getContext("2d");
-      context.drawImage(
-        image,
-        (image.width - side) / 2,
-        (image.height - side) / 2,
-        side,
-        side,
-        0,
-        0,
-        320,
-        320,
-      );
-      form.avatar = canvas.toDataURL("image/jpeg", 0.82);
-    };
-    image.src = reader.result;
-  };
-  reader.readAsDataURL(file);
+// 已经存下的头像也能重新框一次（比如上次裁歪了）。它本身只有 320px，
+// 放大到 4 倍会糊，所以提示里说清楚。
+function adjustAvatar() {
+  if (!form.avatar) return;
+  error.value = "";
+  cropSrc.value = form.avatar;
+}
+
+function closeCropper() {
+  if (cropSrc.value.startsWith("blob:")) URL.revokeObjectURL(cropSrc.value);
+  cropSrc.value = "";
+}
+
+function applyCrop(dataUrl) {
+  form.avatar = dataUrl;
+  closeCropper();
+  flash("头像已更新，记得点「保存资料」");
 }
 
 function removeAvatar() {
@@ -257,10 +340,13 @@ async function changePassword() {
           <button class="line tiny" :disabled="saving" @click="chooseAvatar">
             {{ form.avatar ? "换一张" : "上传头像" }}
           </button>
+          <button v-if="form.avatar" class="line tiny" :disabled="saving" @click="adjustAvatar">
+            调整
+          </button>
           <button v-if="form.avatar" class="ghost tiny" :disabled="saving" @click="removeAvatar">
             移除
           </button>
-          <span class="hint">可选 · 会自动裁成方形</span>
+          <span class="hint">可选 · 选好图后自己框：拖动挪位置，双指缩放</span>
         </div>
         <input ref="fileInput" class="file" type="file" accept="image/*" @change="onAvatarPicked" />
       </div>
@@ -301,14 +387,43 @@ async function changePassword() {
         </small>
       </label>
 
-      <label>
+      <div class="field">
         <span class="label-line">
           生日
           <em class="badge optional">可选</em>
         </span>
-        <input v-model="form.birthday" type="date" />
-        <small>伴侣可以在空间资料里看到，用来记纪念日和生日提醒。</small>
-      </label>
+        <div class="birthday-row">
+          <select v-model="birthYear" aria-label="出生年份" @change="onYearChange">
+            <option value="">年</option>
+            <option v-for="year in YEARS" :key="year" :value="String(year)">{{ year }}</option>
+          </select>
+          <select
+            v-model="birthMonth"
+            aria-label="出生月份"
+            :disabled="!birthYear"
+            @change="onMonthChange"
+          >
+            <option value="">月</option>
+            <option v-for="month in monthList" :key="month" :value="String(month)">
+              {{ month }} 月
+            </option>
+          </select>
+          <select
+            v-model="birthDay"
+            aria-label="出生日"
+            :disabled="!birthMonth"
+            @change="onDayChange"
+          >
+            <option value="">日</option>
+            <option v-for="day in dayList" :key="day" :value="String(day)">
+              {{ day }} 日
+            </option>
+          </select>
+        </div>
+        <small v-if="birthdayPartial" class="warn">年月日要都选上才算填了生日，只选一半保存会丢掉。</small>
+        <small v-else-if="form.birthday">已填：{{ form.birthday }}（可以只清掉「年」来取消填写）</small>
+        <small v-else>伴侣可以在空间资料里看到，用来记生日和生日提醒。</small>
+      </div>
 
       <label>
         <span class="label-line">
@@ -414,6 +529,13 @@ async function changePassword() {
       </button>
       <small class="hint">改完密码后，其他设备上的登录会失效。</small>
     </div>
+
+    <AvatarCropper
+      v-if="cropSrc"
+      :src="cropSrc"
+      @cancel="closeCropper"
+      @confirm="applyCrop"
+    />
   </section>
 </template>
 
@@ -476,6 +598,10 @@ async function changePassword() {
 .file { display: none; }
 
 label { display: flex; flex-direction: column; gap: 6px; }
+/* 生日那一组不是单个控件，用 div 代替 label（label 里套三个 select 语义不对） */
+.field { display: flex; flex-direction: column; gap: 6px; }
+.birthday-row { display: flex; gap: 10px; }
+.birthday-row select { flex: 1; min-width: 0; }
 select {
   width: 100%;
   padding: 10px 2px;
@@ -487,6 +613,7 @@ select {
   font-size: 16px;
 }
 select:focus { outline: none; border-bottom-color: var(--accent-a); }
+select:disabled { color: #c3c8d0; border-bottom-style: dashed; }
 .label-line {
   display: flex;
   align-items: center;
