@@ -5,9 +5,10 @@ from threading import Thread
 from sqlmodel import Session
 
 from app.db import get_engine
-from app.models import Conversation, Message, utcnow
+from app.models import Conversation, Message, User, utcnow
 from app.ai.agent import run_tools, stream_tools
 from app.ai.chat import system_prompt
+from app.ai.places import Place, place_section, resolve_place
 from app.services.errors import ConversationNotFound
 from app.services.heartbeat import HEARTBEAT_SECONDS, with_heartbeat
 from app.services.memory_service import retrieve_memories
@@ -38,8 +39,18 @@ MEMORY_USAGE_RULES = """\
 """
 
 
-def build_system_prompt(session, *, space_id: int, query: str) -> str:
-    """人设 + 这段关系里已经记下的事。
+def place_for(session, *, user_id: int, latitude, longitude) -> Place:
+    """这一轮的位置：请求里的经纬度优先，没有再用这个人资料里的城市。
+
+    经纬度不入库。这里只是读出来交给工具，用完即弃。
+    """
+    user = session.get(User, user_id)
+    area = "" if user is None else (user.area or "")
+    return resolve_place(latitude=latitude, longitude=longitude, area=area)
+
+
+def build_system_prompt(session, *, space_id: int, query: str, place: Place | None = None) -> str:
+    """人设 + 这段关系里已经记下的事 + （有位置时）这一轮的位置。
 
     记忆是**关系级**的（存在 space_id 上，不是 user_id 上）：
     小红记下的忌口，小明问晚饭时也该用上。没有记忆时返回原样的人设，
@@ -50,25 +61,34 @@ def build_system_prompt(session, *, space_id: int, query: str) -> str:
 
     有记忆时，除了记录本身，还要附上一段使用规则（见 MEMORY_USAGE_RULES）：
     检索出来的几条**不保证相关**，模型得知道「宁可不答，不要硬凑」。
+
+    位置这一节只在**真有位置**时出现。没有定位、也没填城市时，多一个空标题
+    只会让模型以为自己知道用户在哪。工具自己会在被调用时说明「没有位置」。
     """
     rows = retrieve_memories(session, space_id=space_id, query=query)
     if not rows:
-        return system_prompt
+        base = system_prompt
+    else:
+        lines = "\n".join(f"- [{row.category}] {row.content}" for row in rows)
+        base = f"{system_prompt}\n\n{MEMORY_SECTION_TITLE}\n{lines}\n\n{MEMORY_USAGE_RULES}"
 
-    lines = "\n".join(f"- [{row.category}] {row.content}" for row in rows)
-    return f"{system_prompt}\n\n{MEMORY_SECTION_TITLE}\n{lines}\n\n{MEMORY_USAGE_RULES}"
+    if place is None or not place.usable:
+        return base
+    return f"{base}\n\n{place_section(place)}"
 
 
 def build_history(
-    session, conversation_id: int, space_id: int, query: str
+    session, conversation_id: int, space_id: int, query: str, *, place: Place | None = None
 ) -> list[BaseMessage]:
     """把库里的消息还原成模型要的格式。
 
     `query` 只是路过：它不属于「历史」，但 system prompt 那一条要用它
-    去挑记忆，所以必须跟着往下走。
+    去挑记忆，所以必须跟着往下走。`place` 同理，只为写进 system 那一节。
     """
     messages = [
-        SystemMessage(content=build_system_prompt(session, space_id=space_id, query=query))
+        SystemMessage(
+            content=build_system_prompt(session, space_id=space_id, query=query, place=place)
+        )
     ]
 
     for row in list_messages(session, conversation_id):
@@ -103,7 +123,17 @@ def save_reply(session, *, conversation, user_content: str, answer: str, user_id
     session.add(conversation)
     session.commit()
 
-def send_message(session, *, user_id: int, space_id: int, content: str, conversation_id: int | None = None, model=None) -> str:
+def send_message(
+    session,
+    *,
+    user_id: int,
+    space_id: int,
+    content: str,
+    conversation_id: int | None = None,
+    latitude=None,
+    longitude=None,
+    model=None,
+) -> str:
     """完整的一轮对话：授权 → 定位会话 → 拼历史 → 跑工具循环 → 成功才落库
 
     第 4 步从「调一次模型」变成了「跑一轮 `run_tools`」。多出来的可能性只有
@@ -123,11 +153,12 @@ def send_message(session, *, user_id: int, space_id: int, content: str, conversa
         title_seed=content,
         conversation_id=conversation_id,
     )
-    # 3. 从数据库拼出历史，再把这一句接上去
-    messages = build_history(session, conversation.id, space_id, content)
+    # 3. 从数据库拼出历史，再把这一句接上去。位置写进 system，也交给工具。
+    place = place_for(session, user_id=user_id, latitude=latitude, longitude=longitude)
+    messages = build_history(session, conversation.id, space_id, content, place=place)
     messages.append(HumanMessage(content=content))
     # 4. 跑一轮（可能是 1 次模型调用，也可能是「要工具 → 再问」）
-    answer, _ = run_tools(messages, model=model)
+    answer, _ = run_tools(messages, model=model, place=place)
     # 5. 落库
     save_reply(
         session, conversation=conversation, user_content=content, answer=answer, user_id=user_id
@@ -157,7 +188,14 @@ _STREAM_END = object()
 
 
 def prepare_turn(
-    session, *, user_id: int, space_id: int, content: str, conversation_id: int | None = None
+    session,
+    *,
+    user_id: int,
+    space_id: int,
+    content: str,
+    conversation_id: int | None = None,
+    latitude=None,
+    longitude=None,
 ) -> tuple[Conversation, list[BaseMessage]]:
     """流式之前必须同步做完的三件事：授权、定位会话、拼历史。
 
@@ -173,7 +211,8 @@ def prepare_turn(
         title_seed=content,
         conversation_id=conversation_id,
     )
-    return conversation, build_history(session, conversation.id, space_id, content)
+    place = place_for(session, user_id=user_id, latitude=latitude, longitude=longitude)
+    return conversation, build_history(session, conversation.id, space_id, content, place=place)
 
 
 def _run_turn(
@@ -185,6 +224,8 @@ def _run_turn(
     user_id: int,
     model,
     interval: float,
+    latitude,
+    longitude,
     out: Queue,
 ) -> None:
     """后台线程：把这一轮跑完，并且**总是**尝试落库。
@@ -201,7 +242,15 @@ def _run_turn(
             if conversation is None:
                 raise ConversationNotFound(f"会话 {conversation_id} 不存在")
 
-            events = stream_tools([*history, HumanMessage(content=content)], model=model)
+            # 位置在这里再算一次：这个线程有自己的 Session，不能用请求线程里那个。
+            # 输入和 prepare_turn 相同（同一对经纬度 + 库里的城市），所以提示词里
+            # 说的位置和工具实际去搜的位置是同一份。
+            place = place_for(session, user_id=user_id, latitude=latitude, longitude=longitude)
+            events = stream_tools(
+                [*history, HumanMessage(content=content)],
+                model=model,
+                place=place,
+            )
             for kind, payload in with_heartbeat(events, interval_seconds=interval):
                 if kind == "delta":
                     parts.append(payload)
@@ -230,6 +279,8 @@ def stream_reply(
     user_id: int,
     model=None,
     heartbeat_seconds: float | None = None,
+    latitude=None,
+    longitude=None,
 ):
     """边吐边攒：一片一片给出去，跑完写库。
 
@@ -267,6 +318,8 @@ def stream_reply(
             "user_id": user_id,
             "model": model,
             "interval": interval,
+            "latitude": latitude,
+            "longitude": longitude,
             "out": out,
         },
         daemon=True,

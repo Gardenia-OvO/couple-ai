@@ -291,10 +291,18 @@ export const api = {
  * `conversationId` 传了就是「写进这个会话」，不传是「写进最近那个」。
  * 前端有会话列表之后必须传：否则用户切到旧会话、发出的新消息会被后端
  * 「最近活跃」的规则带进另一个会话。
+ *
+ * `place` 是这一轮的手机定位 `{latitude, longitude}`。没有（用户拒绝、
+ * 超时、浏览器不给）就别传：后端会改用资料里的城市/区域。坐标不落库。
  */
-export async function streamChat(spaceId, content, handlers, conversationId = null) {
+export async function streamChat(spaceId, content, handlers, conversationId = null, place = null) {
   const body = { content };
   if (conversationId != null) body.conversation_id = conversationId;
+  // 只收有限数字。`Number(null)` 会变成 0，不能先转再判断。
+  if (place && Number.isFinite(place.latitude) && Number.isFinite(place.longitude)) {
+    body.latitude = place.latitude;
+    body.longitude = place.longitude;
+  }
   const payload = JSON.stringify(body);
 
   const send = () =>

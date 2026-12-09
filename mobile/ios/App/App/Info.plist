@@ -36,6 +36,8 @@
 	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>拍摄头像时需要访问相机</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>推荐附近的餐厅和约会地点时需要知道你在哪里。拒绝后可以在个人资料里填写城市。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>连接同一 WiFi 下的 Couple AI 后端（测试期直接连电脑的局域网地址）</string>
 	<key>NSPhotoLibraryUsageDescription</key>

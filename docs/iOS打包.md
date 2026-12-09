@@ -14,6 +14,7 @@
 | 明文 HTTP | ✅ `Info.plist` 里 `NSAllowsArbitraryLoads`（等价 Android 的 `usesCleartextTraffic`） |
 | 本地网络权限 | ✅ `NSLocalNetworkUsageDescription` 已写 |
 | 相册 / 相机权限 | ✅ 头像要用（`<input type="file">` 走 WKWebView） |
+| 定位权限 | ✅ `NSLocationWhenInUseUsageDescription`。只在问附近去哪时要；拒绝后用资料里的城市 |
 | 屏幕方向 | ✅ iPhone 锁竖屏（聊天布局横过来高度不够） |
 | 中文语言声明 | ✅ `CFBundleLocalizations = zh-Hans`；字体栈也点名了中文字体（见 5.5） |
 | Web 容器 schema | ✅ `iosScheme: http`（和 Android 同理，避免混合内容） |

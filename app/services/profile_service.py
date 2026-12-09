@@ -1,7 +1,7 @@
 """个人资料与账号安全。
 
 这里只做三件事：
-  ① 字段规则（手机号 / 昵称 / 生日 / 爱好 / 头像）——前后端各有一份，后端是唯一把关的；
+  ① 字段规则（手机号 / 昵称 / 生日 / 爱好 / 头像 / 所在城市）——前后端各有一份，后端是唯一把关的；
   ② 手机号换绑（唯一性检查）；
   ③ 改密码（验旧密码、强度检查、作废所有 refresh token）。
 
@@ -31,12 +31,26 @@ from app.services.errors import (
 DISPLAY_NAME_RULE = "昵称 1–20 个字符"
 BIRTHDAY_RULE = "生日格式应为 YYYY-MM-DD"
 HOBBIES_MAX = 100
+AREA_MAX = 40
 
 _AVATAR_RE = re.compile(r"^data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$")
 
 # 头像走 JSON 正文里的 data URL，不引对象存储。给一个明确上限，避免有人
 # 拿 10MB 的图把库和每个列表接口一起拖慢。前端会先压到 320×320。
 AVATAR_MAX_BYTES = 256 * 1024
+
+
+def _validate_area(value: str) -> str:
+    """城市/区域是自由文本：空串表示清空，只限制长度和控制字符。
+
+    不校验「是不是真的地名」。定位兜底用，写错了顶多搜不到，不该挡保存。
+    """
+    text = " ".join((value or "").split())
+    if any(ord(ch) < 32 for ch in text):
+        raise InvalidProfile("所在城市/区域里不能有控制字符")
+    if len(text) > AREA_MAX:
+        raise InvalidProfile(f"所在城市/区域最多 {AREA_MAX} 个字符")
+    return text
 
 
 def _validate_birthday(value: str) -> str:
@@ -116,6 +130,9 @@ def update_profile(session, *, user_id: int, changes: dict) -> User:
         if len(hobbies) > HOBBIES_MAX:
             raise InvalidProfile(f"爱好最多 {HOBBIES_MAX} 个字符")
         user.hobbies = hobbies
+
+    if "area" in changes:
+        user.area = _validate_area(changes["area"] or "")
 
     session.add(user)
     session.commit()

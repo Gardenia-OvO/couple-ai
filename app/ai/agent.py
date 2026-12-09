@@ -30,6 +30,7 @@ import logging
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
 from app.ai.chat import get_model
+from app.ai.places import search_nearby_places
 from app.ai.tools import TOOLS, TOOLS_BY_NAME
 
 log = logging.getLogger(__name__)
@@ -56,13 +57,28 @@ def _text_of(message) -> str:
     )
 
 
-def _run_one(call: dict) -> str:
-    """执行一个工具调用，**任何**失败都折成一句模型能读的文本。"""
+def _run_one(call: dict, *, place=None) -> str:
+    """执行一个工具调用，**任何**失败都折成一句模型能读的文本。
+
+    `search_nearby` 不走 `tool.invoke`：位置是这一轮请求的事实（手机定位
+    或资料里的城市），不是模型该填的参数。模型要是自己编一套经纬度，
+    用 `invoke` 也接不住——schema 里根本没有这两个字段。所以这里把
+    `place` 注进去，模型传的其它坐标一律不看。
+    """
     name = call.get("name")
     args = call.get("args") or {}
     tool = TOOLS_BY_NAME.get(name)
 
-    if tool is None:
+    if name == "search_nearby":
+        try:
+            content = search_nearby_places(
+                args.get("keyword"),
+                place=place,
+                radius=args.get("radius"),
+            )
+        except Exception as exc:  # noqa: BLE001 —— 故意兜到底：工具的问题不该变成 500
+            content = f"工具 {name} 执行失败：{exc}"
+    elif tool is None:
         content = f"没有叫 {name!r} 的工具。可用的是：{', '.join(TOOLS_BY_NAME)}"
     else:
         try:
@@ -76,12 +92,12 @@ def _run_one(call: dict) -> str:
     return content
 
 
-def _append_tool_messages(transcript: list[BaseMessage], calls: list[dict]) -> None:
+def _append_tool_messages(transcript: list[BaseMessage], calls: list[dict], *, place=None) -> None:
     """把一轮工具调用的结果按 id 回填进 transcript。"""
     for call in calls:
         transcript.append(
             ToolMessage(
-                content=_run_one(call),
+                content=_run_one(call, place=place),
                 # id 必须回填：模型一次要多个工具时，靠它把结果和请求对上。
                 tool_call_id=call.get("id") or call.get("name", "unknown"),
             )
@@ -93,6 +109,7 @@ def run_tools(
     *,
     model=None,
     max_rounds: int | None = None,
+    place=None,
 ) -> tuple[str, list[BaseMessage]]:
     """跑完一整轮（可能含若干次工具往返），返回最终回答和完整 transcript。
 
@@ -102,6 +119,9 @@ def run_tools(
 
     `max_rounds` 只为测试留口子：改成 1 就能在两次调用内验证「额度用完怎么收口」，
     不必等真模型磨三轮。
+
+    `place` 是这一轮的位置（手机定位或资料里的城市）。只有 `search_nearby`
+    会用到它；不传就等于「没有位置」，工具会返回一句让模型去告诉用户的说明。
     """
     llm = model if model is not None else get_model()
     bound = llm.bind_tools(TOOLS)
@@ -117,7 +137,7 @@ def run_tools(
         if not calls:
             return _text_of(reply), transcript
 
-        _append_tool_messages(transcript, calls)
+        _append_tool_messages(transcript, calls, place=place)
 
     # 额度用完还想要工具：摘掉工具再问一次，逼它拿现有信息作答。
     final = llm.invoke(transcript)
@@ -130,6 +150,7 @@ def stream_tools(
     *,
     model=None,
     max_rounds: int | None = None,
+    place=None,
 ):
     """流式版：一边收模型的片、一边把文字交出去；要工具时先报一声再执行。
 
@@ -172,7 +193,7 @@ def stream_tools(
 
         for call in calls:
             yield "tool", call.get("name")
-        _append_tool_messages(transcript, calls)
+        _append_tool_messages(transcript, calls, place=place)
 
     # 额度用完：摘掉工具，把最后的正文流完
     for chunk in llm.stream(transcript):

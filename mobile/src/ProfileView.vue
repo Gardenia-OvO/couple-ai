@@ -1,11 +1,11 @@
-<!-- 个人资料：昵称、头像、手机号、生日、爱好 + 改密码。
+<!-- 个人资料：昵称、头像、手机号、生日、爱好、所在城市 + 改密码。
 
      字段分成「必填」和「可选」两组，界面上用徽标标出来：
        必填：昵称、手机号（正式环境；测试期可暂不绑定）、密码（改密码时）
-       可选：头像、生日、爱好
+       可选：头像、生日、爱好、所在城市 / 区域
 
-     手机号只在本人资料里出现。空间资料页把昵称/头像/生日/爱好给伴侣看，
-     但不会带手机号——那是账号凭证，不是情侣资料。 -->
+     手机号和所在城市只在本人资料里出现。空间资料页把昵称/头像/生日/爱好给伴侣看，
+     但不会带手机号和城市——手机号是账号凭证，城市是定位被拒绝时的兜底。 -->
 <script setup>
 import { computed, reactive, ref, watch } from "vue";
 
@@ -35,6 +35,7 @@ const form = reactive({
   avatar: "",
   birthday: "",
   hobbies: "",
+  area: "",
 });
 
 const password = reactive({ old: "", new: "", confirm: "" });
@@ -142,6 +143,7 @@ function syncFrom(me) {
   birthMonth.value = parts.month;
   birthDay.value = parts.day;
   form.hobbies = me?.hobbies || "";
+  form.area = me?.area || "";
 }
 
 // 父组件每次打开资料页都会重新拉一次 `/auth/me`，并且总是换一个新的对象；
@@ -197,6 +199,7 @@ async function saveProfile() {
       avatar: form.avatar,
       birthday: form.birthday,
       hobbies: form.hobbies.trim(),
+      area: form.area.trim(),
     });
     emit("updated", updated);
     syncFrom(updated);
@@ -338,7 +341,7 @@ async function changePassword() {
     <div class="page-head">
       <button class="back" @click="emit('back')">← 返回</button>
       <h2>个人资料</h2>
-      <p>这些信息只属于你。伴侣在空间资料里能看到昵称、头像、生日和爱好，但看不到手机号。</p>
+      <p>这些信息只属于你。伴侣在空间资料里能看到昵称、头像、生日和爱好，但看不到手机号和所在城市。</p>
     </div>
 
     <div class="card">
@@ -440,6 +443,22 @@ async function changePassword() {
           placeholder="比如：摄影、散步、看展"
         ></textarea>
         <small>最多 100 个字符。</small>
+      </label>
+
+      <label>
+        <span class="label-line">
+          所在城市 / 区域
+          <em class="badge optional">可选</em>
+        </span>
+        <input
+          v-model="form.area"
+          maxlength="40"
+          placeholder="例如：杭州市西湖区"
+        />
+        <small>
+          问附近去哪时，手机会先要定位。定位被拒绝或拿不到时，用这里兜底。
+          不会出现在空间资料里。
+        </small>
       </label>
 
       <p v-if="error" class="error">{{ error }}</p>

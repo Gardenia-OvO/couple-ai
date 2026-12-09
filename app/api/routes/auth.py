@@ -54,6 +54,7 @@ def _user_out(user: User) -> UserOut:
         avatar=user.avatar or "",
         birthday=user.birthday or "",
         hobbies=user.hobbies or "",
+        area=user.area or "",
     )
 
 

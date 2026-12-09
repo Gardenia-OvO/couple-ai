@@ -1,4 +1,4 @@
-"""给模型用的工具：目前全是日期。
+"""给模型用的工具：日期，外加一个周边地点搜索。
 
 企划书 6.4 / 9.1 的口径是「日期计算由**确定性**的 Python 函数完成，模型负责
 理解意图、选工具、组织结果」。所以这一层的两条铁律是：
@@ -20,6 +20,8 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from langchain_core.tools import ToolException, tool
+
+from app.ai.places import search_nearby_places
 
 # 情侣用的「今天」是本地日期的今天。用 UTC 会在凌晨 0:00–8:00 之间差一天：
 # 那时候问「今天几号」，UTC 还停在昨天。
@@ -88,7 +90,26 @@ def add_days(start: str, days: int) -> str:
     return format_date(parse_date(start) + timedelta(days=int(days)))
 
 
-TOOLS = [today, days_between, add_days]
+@tool
+def search_nearby(keyword: str, radius: int = 3000) -> str:
+    """按用户这一轮的位置，搜索附近的餐厅、景点、电影院等地点。
+
+    用户在问约会去哪、附近吃什么、看电影、找景点时调用。
+    只传关键词和可选半径，不要传经纬度：位置由系统从手机定位或个人资料里的
+    城市/区域带上。没有位置或没有地图密钥时，你会收到一句说明，这时告诉用户
+    原因，不要编造店名和距离。
+
+    Args:
+        keyword: 搜索词，例如「餐厅」「川菜」「电影院」「公园」「咖啡馆」
+        radius: 搜索半径，单位米。不传则用 3000。只在有手机定位时生效。
+    """
+    # 模型真正的调用不走这里。agent 见到 search_nearby 时会把这一轮的位置
+    # 注进 search_nearby_places。留下这个函数体，是为了直接 invoke（或者
+    # 有人忘了注入位置）时按「没有位置」处理，而不是悄悄用一个过期坐标。
+    return search_nearby_places(keyword, radius=radius, place=None)
+
+
+TOOLS = [today, days_between, add_days, search_nearby]
 
 TOOLS_BY_NAME = {each.name: each for each in TOOLS}
 

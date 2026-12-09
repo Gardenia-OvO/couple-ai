@@ -50,6 +50,9 @@ class User(SQLModel, table=True):
     avatar: str = Field(default="", sa_type=BLOB_TEXT)
     birthday: str = Field(default="")          # YYYY-MM-DD，空串表示没填
     hobbies: str = Field(default="", sa_type=CONTENT)  # 自由文本，空串表示没填
+    # 所在城市或区域。手机定位被拒绝时，周边搜索用它兜底。
+    # 不进花名册：位置比爱好敏感，不因为同处一个空间就互相可见。
+    area: str = Field(default="")
     created_at: datetime = Field(default_factory = utcnow)
     password_hash: str = Field(default="")
 

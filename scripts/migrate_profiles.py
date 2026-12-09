@@ -6,7 +6,7 @@
     .venv/bin/python scripts/migrate_profiles.py
 
 加完的样子：
-  users          + phone / avatar / birthday / hobbies
+  users          + phone / avatar / birthday / hobbies / area
   couple_spaces  + anniversary / description
 """
 
@@ -31,6 +31,7 @@ COLUMNS = {
         ("avatar", "TEXT NOT NULL DEFAULT ''"),
         ("birthday", "TEXT NOT NULL DEFAULT ''"),
         ("hobbies", "TEXT NOT NULL DEFAULT ''"),
+        ("area", "TEXT NOT NULL DEFAULT ''"),
     ],
     "couple_spaces": [
         ("anniversary", "TEXT NOT NULL DEFAULT ''"),

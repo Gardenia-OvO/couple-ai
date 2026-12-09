@@ -95,6 +95,7 @@ def test_profile_defaults_to_username_as_display_name(client):
     assert body["avatar"] == ""
     assert body["birthday"] == ""
     assert body["hobbies"] == ""
+    assert body["area"] == ""
 
 
 def test_patch_profile_updates_fields(client):
@@ -427,3 +428,69 @@ def test_members_include_public_profile_but_not_phone(client, demo):
     assert hong["birthday"] == "2001-05-20"
     assert hong["hobbies"] == "画画"
     assert "phone" not in hong
+
+
+# ── 所在城市：定位被拒绝时的兜底，不进花名册 ────────────────
+
+
+def test_area_can_be_saved_and_cleared(client):
+    register(client)
+    token = login(client).json()["token"]
+
+    saved = client.patch(
+        "/api/auth/me",
+        headers=auth(token),
+        json={"area": "  杭州市   西湖区 "},
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["area"] == "杭州市 西湖区"
+
+    cleared = client.patch("/api/auth/me", headers=auth(token), json={"area": "  "})
+    assert cleared.json()["area"] == ""
+
+
+def test_area_patch_does_not_clear_other_fields(client):
+    register(client)
+    token = login(client).json()["token"]
+    client.patch(
+        "/api/auth/me",
+        headers=auth(token),
+        json={"area": "杭州市西湖区", "hobbies": "摄影"},
+    )
+
+    body = client.patch(
+        "/api/auth/me", headers=auth(token), json={"display_name": "明明"}
+    ).json()
+
+    assert body["area"] == "杭州市西湖区"
+    assert body["hobbies"] == "摄影"
+
+
+def test_area_too_long_is_rejected(client):
+    register(client)
+    token = login(client).json()["token"]
+
+    response = client.patch(
+        "/api/auth/me",
+        headers=auth(token),
+        json={"area": "城" * 41},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "InvalidProfile"
+
+
+def test_area_is_not_on_the_member_roster(client, demo):
+    client.patch(
+        "/api/auth/me",
+        headers=token_of(demo, "hong"),
+        json={"area": "隐秘城区"},
+    )
+
+    roster = client.get(
+        f"/api/spaces/{demo['space_a']}/members",
+        headers=token_of(demo, "ming"),
+    ).json()
+
+    assert "隐秘城区" not in str(roster)
+    assert "area" not in roster[0]

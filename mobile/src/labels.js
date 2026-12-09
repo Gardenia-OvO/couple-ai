@@ -40,6 +40,20 @@ export function canDeleteMemory(memory, meId) {
   return meId != null && memory?.created_by === meId;
 }
 
+/** 工具帧上给人看的名字。不认识的就原样显示，别假装知道它是什么。 */
+const TOOL_STATUS = {
+  location: "你的位置",
+  today: "今天的日期",
+  days_between: "两个日期差几天",
+  add_days: "往后数几天",
+  search_nearby: "附近的地点",
+};
+
+export function toolStatus(name) {
+  if (!name) return "";
+  return TOOL_STATUS[name] || name;
+}
+
 /** 记忆列表上的日期：11月22日。解析不了就给空串，不显示 Invalid Date。 */
 export function shortDate(value) {
   // `new Date(null)` 是 1970-01-01，不会报错——少了这一行，空时间会显示成「1月1日」

@@ -23,5 +23,6 @@ numpy==2.5.5
 
 # ── 其它 ─────────────────────────────────────────────────────
 python-dotenv==1.2.4
+httpx==0.29.0             # 百度周边搜索。版本是装 requirements 时一并解出来的
 pytest==9.1.1
 tzdata==2026.6            # Windows 没有系统时区库，缺它启动即 ZoneInfoNotFoundError

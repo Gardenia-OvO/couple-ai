@@ -133,6 +133,33 @@ test("streamChat：点名会话时请求体带 conversation_id", async () => {
   assert.equal(done, true);
 });
 
+test("streamChat：有定位时带上经纬度，没有或不是数字时不带", async () => {
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), body: init.body });
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"done":true}\n\n'));
+        controller.close();
+      },
+    });
+    return new Response(body, { status: 200 });
+  };
+
+  await streamChat(7, "附近吃什么", {}, 3, { latitude: 30.274085, longitude: 120.15507 });
+  assert.deepEqual(JSON.parse(calls[0].body), {
+    content: "附近吃什么",
+    conversation_id: 3,
+    latitude: 30.274085,
+    longitude: 120.15507,
+  });
+
+  await streamChat(7, "附近吃什么", {}, 3, null);
+  assert.equal("latitude" in JSON.parse(calls[1].body), false);
+
+  await streamChat(7, "附近吃什么", {}, 3, { latitude: null, longitude: 120 });
+  assert.equal("latitude" in JSON.parse(calls[2].body), false, "null 不能被收成 0");
+});
+
 test("streamChat：不点名会话时不带这个字段（后端按「最近」处理）", async () => {
   const body = new ReadableStream({
     start(controller) {

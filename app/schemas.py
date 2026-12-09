@@ -14,6 +14,10 @@ class ChatRequest(SQLModel):
     """
     content: str
     conversation_id: int | None = None
+    # 这一轮的手机定位（WGS84）。不传就用资料里的城市/区域。
+    # **不落库**：坐标只活在这一次工具调用里，历史消息里不该出现经纬度。
+    latitude: float | None = None
+    longitude: float | None = None
 
 
 class ChatResponse(SQLModel):
@@ -128,7 +132,8 @@ class MemberOut(SQLModel):
     """花名册里的一条。
 
     除了 username，还带空间资料页要展示的公开资料（昵称/头像/生日/爱好）。
-    **不带手机号**：手机号是账号凭证，不该因为同处一个空间就互相可见。
+    **不带手机号，也不带所在城市**：手机号是账号凭证；城市是定位兜底，
+    不该因为同处一个空间就互相可见。
     """
     user_id: int
     username: str
@@ -149,7 +154,7 @@ class UserOut(SQLModel):
     """「我是谁」+ 个人资料。
 
     不返回 password_hash：这里显式挑字段，而不是把 User 表模型直接吐出去。
-    手机号只回给本人；花名册里没有它。
+    手机号和所在城市只回给本人；花名册里没有它们。
     """
     id: int
     username: str
@@ -158,6 +163,7 @@ class UserOut(SQLModel):
     avatar: str = ""
     birthday: str = ""
     hobbies: str = ""
+    area: str = ""
 
 
 class UpdateProfileRequest(SQLModel):
@@ -171,6 +177,7 @@ class UpdateProfileRequest(SQLModel):
     avatar: str | None = None
     birthday: str | None = None
     hobbies: str | None = None
+    area: str | None = None
 
 
 class ChangePasswordRequest(SQLModel):

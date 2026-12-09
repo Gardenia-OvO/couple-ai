@@ -1,9 +1,12 @@
 <!-- 移动端：登录 / 注册 → 建或加入空间 → 聊天（流式）→ 记忆 → 个人资料 / 空间资料。 -->
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { Geolocation } from "@capacitor/geolocation";
+
 import { api, getApiBase, setApiBase, streamChat } from "./api.js";
+import { currentCoords } from "./location.js";
 import { renderMarkdown } from "./markdown.js";
-import { isMine, senderLabel, shortDate } from "./labels.js";
+import { isMine, senderLabel, shortDate, toolStatus } from "./labels.js";
 import MemoryView from "./MemoryView.vue";
 import ProfileView from "./ProfileView.vue";
 import SpaceProfileView from "./SpaceProfileView.vue";
@@ -428,6 +431,11 @@ async function send() {
   const index = messages.value.length - 1;
 
   try {
+    // 先要定位再开流。拒绝、超时、浏览器不给，都继续发——后端会用资料里的城市。
+    // 状态先写上：第一次授权可能要等用户点允许，别让输入框干等着像卡住。
+    tool.value = "location";
+    const place = await currentCoords(Geolocation);
+    tool.value = "";
     await streamChat(
       space.value.id,
       question,
@@ -446,6 +454,7 @@ async function send() {
       // 点名会话：不传的话后端会「接着最近那个聊」，
       // 用户切到旧会话之后发消息就会莫名其妙写进另一个
       target,
+      place,
     );
     messages.value[index].streaming = false;
     // 只刷侧边栏：标题会被第一句话替换，排序也会变。
@@ -760,7 +769,7 @@ onMounted(async () => {
         </div>
       </div>
 
-      <p v-if="tool" class="status">正在查 {{ tool }}…</p>
+      <p v-if="tool" class="status">正在查 {{ toolStatus(tool) }}…</p>
       <p v-if="pings" class="status faint">心跳 ×{{ pings }}</p>
       <p v-if="error" class="error">{{ error }}</p>
 

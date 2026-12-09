@@ -143,6 +143,7 @@ def test_me_never_leaks_password_hash(client, demo):
         "avatar",
         "birthday",
         "hobbies",
+        "area",
     }
 
 

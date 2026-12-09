@@ -13,6 +13,7 @@ import {
   nameOf,
   senderLabel,
   shortDate,
+  toolStatus,
 } from "../src/labels.js";
 
 const members = [
@@ -81,4 +82,12 @@ test("nameOf：有昵称时优先显示昵称，不再显示登录名", () => {
     { user_id: 2, username: "hong", display_name: "小红红", role: "partner" },
   ];
   assert.equal(nameOf(2, 1, withNickname), "小红红");
+});
+
+test("toolStatus：周边搜索和定位用中文，不认识的名字原样留下", () => {
+  assert.equal(toolStatus("search_nearby"), "附近的地点");
+  assert.equal(toolStatus("location"), "你的位置");
+  assert.equal(toolStatus("today"), "今天的日期");
+  assert.equal(toolStatus("get_weather"), "get_weather");
+  assert.equal(toolStatus(""), "");
 });

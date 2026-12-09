@@ -5,8 +5,8 @@
   POST /spaces/{id}/chat/stream  边生成边返回（SSE）—— 前端要的"边想边答"。
 
 两边的落库规则完全一样：**整轮成功才写**，失败一个字都不留。
-两边的工具能力也一样（第六阶段）：都会先问模型「要不要查日期」，只是流式版
-把中间过程也发出来——多了两种帧，见 `stream_reply` 的说明。
+两边的工具能力也一样（第六阶段起）：都会先问模型「要不要查日期、要不要
+搜周边」，只是流式版把中间过程也发出来——多了两种帧，见 `stream_reply` 的说明。
 """
 
 import json
@@ -49,6 +49,8 @@ def chat(
         space_id=space_id,
         content=payload.content,
         conversation_id=payload.conversation_id,
+        latitude=payload.latitude,
+        longitude=payload.longitude,
     )
     return ChatResponse(answer=answer)
 
@@ -68,6 +70,8 @@ def chat_stream(
         space_id=space_id,
         content=payload.content,
         conversation_id=payload.conversation_id,
+        latitude=payload.latitude,
+        longitude=payload.longitude,
     )
 
     def frames():
@@ -77,6 +81,8 @@ def chat_stream(
                 content=payload.content,
                 history=history,
                 user_id=user_id,
+                latitude=payload.latitude,
+                longitude=payload.longitude,
             ):
                 if kind == "delta":
                     yield sse({"delta": value})
