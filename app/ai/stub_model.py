@@ -87,13 +87,12 @@ def reply_to(messages) -> AIMessage:
     system = _system_text(messages)
     if any(word in text for word in ("纪念日", "生日", "还有多久", "还有几天")):
         picked = [
-            line
+            line.strip()
             for line in system.splitlines()
-            if "还有" in line or "今天就是" in line or line.startswith("- ")
+            if line.strip().startswith("- ")
+            and any(word in line for word in ("生日", "纪念日", "还有", "今天就是", "爱好"))
         ]
-        # 只要和日期、人有关的事实行，别把使用规则整段抄出来。
-        picked = [line for line in picked if not line.startswith("使用规则") and "不要" not in line]
-        body = "\n".join(picked[:8]) or "资料里没有写纪念日或生日。"
+        body = "\n".join(picked[:6]) or "资料里没有写纪念日或生日。"
         return AIMessage(content="按北京时间已经算好了，我没有重算：\n" + body)
 
     if "约会" in text:
