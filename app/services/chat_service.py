@@ -1,17 +1,25 @@
+from datetime import datetime
 from langchain_core.messages import (AIMessage, BaseMessage, HumanMessage, SystemMessage)
 from queue import Queue
 from threading import Thread
 
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app.db import get_engine
-from app.models import Conversation, Message, User, utcnow
+from app.models import Conversation, Message, SpaceMember, User, utcnow
 from app.ai.agent import run_tools, stream_tools
 from app.ai.chat import system_prompt
+from app.ai.couple_prompt import disambiguate, render_couple_section, spoken_line
 from app.ai.places import Place, place_section, resolve_place
+from app.ai.tools import local_today
 from app.services.errors import ConversationNotFound
 from app.services.heartbeat import HEARTBEAT_SECONDS, with_heartbeat
-from app.services.memory_service import retrieve_memories
+from app.services.memory_service import (
+    render_memories_for_prompt,
+    retrieve_memories,
+    space_anniversary,
+    submit_proposal,
+)
 from app.services.space_service import (
     PLACEHOLDER_TITLES,
     get_or_create_conversation,
@@ -36,6 +44,11 @@ MEMORY_USAGE_RULES = """\
 1. 只在与当前问题确实相关时使用上面的记录；无关的就当没看见，
    不要为了让回答显得"记得"而把它们硬扯进来。
 2. 如果这些记录不足以回答问题，就直接说这件事没有记下，不要编造细节来填满。
+3. 每条前面的「关于你 / 关于对方 / 关于你们俩 / 未指定是关于谁」已经按当前说话人换算。
+   未指定的不要擅自归到某一个人。# 后面的数字是这条记忆的 id。
+4. 要记新的，或已有记录和用户刚说的矛盾（比如口味变了），调用 propose_memory 提议。
+   提议不等于已经记下。人设里「默认不记录、须经用户同意」仍然有效：用户确认之前，不要说记住了。
+   改某一条时把上面的 id 放进 supersedes_id。
 """
 
 
@@ -49,12 +62,56 @@ def place_for(session, *, user_id: int, latitude, longitude) -> Place:
     return resolve_place(latitude=latitude, longitude=longitude, area=area)
 
 
-def build_system_prompt(session, *, space_id: int, query: str, place: Place | None = None) -> str:
-    """人设 + 这段关系里已经记下的事 + （有位置时）这一轮的位置。
+def _people(session, space_id: int, extra_ids) -> tuple[dict[int, str], dict[int, User]]:
+    rows = list(
+        session.exec(
+            select(User)
+            .join(SpaceMember, SpaceMember.user_id == User.id)
+            .where(SpaceMember.space_id == space_id)
+            .order_by(SpaceMember.joined_at, SpaceMember.id)
+        ).all()
+    )
+    by_id = {row.id: row for row in rows}
+    for user_id in extra_ids:
+        if user_id and user_id not in by_id:
+            user = session.get(User, user_id)
+            if user is not None:
+                by_id[user.id] = user
+    labels = disambiguate([(row.id, row.display_name, row.username) for row in by_id.values()])
+    return labels, by_id
+
+
+def _couple_section(session, *, space_id: int, user_id: int, today) -> str:
+    labels, people = _people(session, space_id, [user_id])
+    speaker = people.get(user_id)
+    speaker_name = labels.get(user_id, "未知") if speaker is not None else "未知"
+    partner = next((person for person in people.values() if person.id != user_id), None)
+    return render_couple_section(
+        speaker_name=speaker_name,
+        partner_name=labels.get(partner.id) if partner is not None else None,
+        speaker_birthday="" if speaker is None else (speaker.birthday or ""),
+        speaker_hobbies="" if speaker is None else (speaker.hobbies or ""),
+        partner_birthday="" if partner is None else (partner.birthday or ""),
+        partner_hobbies="" if partner is None else (partner.hobbies or ""),
+        anniversary=space_anniversary(session, space_id),
+        today=today,
+    )
+
+
+def build_system_prompt(
+    session,
+    *,
+    space_id: int,
+    query: str,
+    place: Place | None = None,
+    user_id: int | None = None,
+    now: datetime | None = None,
+) -> str:
+    """人设 + （知道说话人时）双方资料 + 已记下的事 + （有位置时）这一轮的位置。
 
     记忆是**关系级**的（存在 space_id 上，不是 user_id 上）：
-    小红记下的忌口，小明问晚饭时也该用上。没有记忆时返回原样的人设，
-    prompt 一个字都不变 —— 空列表不该留下一个空标题。
+    小红记下的忌口，小明问晚饭时也该用上。没有记忆时不留空的记忆标题。
+    知道当前说话人时，双方资料那一节总会在：空的生日、爱好、纪念日直接不写。
 
     `query` 是用户这次问的话：检索要拿它算相似度，而**这句话只能从这里流下去**——
     一旦在这儿丢掉，retrieve_memories 内部再也拿不到。
@@ -65,20 +122,37 @@ def build_system_prompt(session, *, space_id: int, query: str, place: Place | No
     位置这一节只在**真有位置**时出现。没有定位、也没填城市时，多一个空标题
     只会让模型以为自己知道用户在哪。工具自己会在被调用时说明「没有位置」。
     """
+    today = local_today(now)
     rows = retrieve_memories(session, space_id=space_id, query=query)
-    if not rows:
-        base = system_prompt
-    else:
-        lines = "\n".join(f"- [{row.category}] {row.content}" for row in rows)
-        base = f"{system_prompt}\n\n{MEMORY_SECTION_TITLE}\n{lines}\n\n{MEMORY_USAGE_RULES}"
+    parts = [system_prompt]
+    # 没有 user_id 的调用（对照实验脚本）不知道「当前在跟谁说话」，这一节就不加。
+    # 聊天接口始终带 user_id。
+    if user_id is not None:
+        parts.append(_couple_section(session, space_id=space_id, user_id=user_id, today=today))
+    if rows:
+        lines = render_memories_for_prompt(session, rows, space_id=space_id, viewer_id=user_id)
+        parts.append(f"{MEMORY_SECTION_TITLE}\n{lines}\n\n{MEMORY_USAGE_RULES}")
 
-    if place is None or not place.usable:
-        return base
-    return f"{base}\n\n{place_section(place)}"
+    if place is not None and place.usable:
+        parts.append(place_section(place))
+    return "\n\n".join(parts)
+
+
+def user_line(session, *, space_id: int, user_id: int | None, content: str) -> str:
+    labels, _ = _people(session, space_id, [user_id])
+    name = labels.get(user_id, "未知") if user_id else "未知"
+    return spoken_line(name, content)
 
 
 def build_history(
-    session, conversation_id: int, space_id: int, query: str, *, place: Place | None = None
+    session,
+    conversation_id: int,
+    space_id: int,
+    query: str,
+    *,
+    place: Place | None = None,
+    user_id: int | None = None,
+    now: datetime | None = None,
 ) -> list[BaseMessage]:
     """把库里的消息还原成模型要的格式。
 
@@ -87,13 +161,18 @@ def build_history(
     """
     messages = [
         SystemMessage(
-            content=build_system_prompt(session, space_id=space_id, query=query, place=place)
+            content=build_system_prompt(
+                session, space_id=space_id, query=query, place=place, user_id=user_id, now=now
+            )
         )
     ]
 
-    for row in list_messages(session, conversation_id):
+    rows = list_messages(session, conversation_id)
+    labels, _ = _people(session, space_id, [row.user_id for row in rows])
+    for row in rows:
         if row.role == "user":
-            messages.append(HumanMessage(content=row.content))
+            name = labels.get(row.user_id, "未知") if row.user_id else "未知"
+            messages.append(HumanMessage(content=spoken_line(name, row.content)))
         elif row.role == "assistant":
             messages.append(AIMessage(content=row.content))
 
@@ -133,6 +212,8 @@ def send_message(
     latitude=None,
     longitude=None,
     model=None,
+    proposals_out: list | None = None,
+    now: datetime | None = None,
 ) -> str:
     """完整的一轮对话：授权 → 定位会话 → 拼历史 → 跑工具循环 → 成功才落库
 
@@ -155,10 +236,24 @@ def send_message(
     )
     # 3. 从数据库拼出历史，再把这一句接上去。位置写进 system，也交给工具。
     place = place_for(session, user_id=user_id, latitude=latitude, longitude=longitude)
-    messages = build_history(session, conversation.id, space_id, content, place=place)
-    messages.append(HumanMessage(content=content))
+    messages = build_history(
+        session, conversation.id, space_id, content, place=place, user_id=user_id, now=now
+    )
+    messages.append(HumanMessage(content=user_line(session, space_id=space_id, user_id=user_id, content=content)))
     # 4. 跑一轮（可能是 1 次模型调用，也可能是「要工具 → 再问」）
-    answer, _ = run_tools(messages, model=model, place=place)
+    box = proposals_out if proposals_out is not None else []
+
+    def propose(args):
+        return submit_proposal(
+            session,
+            user_id=user_id,
+            space_id=space_id,
+            conversation_id=conversation.id,
+            args=args,
+            sink=box,
+        )
+
+    answer, _ = run_tools(messages, model=model, place=place, propose=propose)
     # 5. 落库
     save_reply(
         session, conversation=conversation, user_content=content, answer=answer, user_id=user_id
@@ -212,7 +307,9 @@ def prepare_turn(
         conversation_id=conversation_id,
     )
     place = place_for(session, user_id=user_id, latitude=latitude, longitude=longitude)
-    return conversation, build_history(session, conversation.id, space_id, content, place=place)
+    return conversation, build_history(
+        session, conversation.id, space_id, content, place=place, user_id=user_id
+    )
 
 
 def _run_turn(
@@ -246,10 +343,24 @@ def _run_turn(
             # 输入和 prepare_turn 相同（同一对经纬度 + 库里的城市），所以提示词里
             # 说的位置和工具实际去搜的位置是同一份。
             place = place_for(session, user_id=user_id, latitude=latitude, longitude=longitude)
+            box: list = []
+
+            def propose(args):
+                return submit_proposal(
+                    session,
+                    user_id=user_id,
+                    space_id=conversation.space_id,
+                    conversation_id=conversation.id,
+                    args=args,
+                    sink=box,
+                )
+
             events = stream_tools(
-                [*history, HumanMessage(content=content)],
+                [*history, HumanMessage(content=user_line(session, space_id=conversation.space_id, user_id=user_id, content=content))],
                 model=model,
                 place=place,
+                propose=propose,
+                proposals=box,
             )
             for kind, payload in with_heartbeat(events, interval_seconds=interval):
                 if kind == "delta":

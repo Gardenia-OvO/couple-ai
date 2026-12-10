@@ -5,7 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 
 from app.ai import vector_store
-from app.models import CoupleSpace, SpaceMember, Message, Conversation, Memory, User
+from app.models import CoupleSpace, SpaceMember, Message, Conversation, Memory, MemoryProposal, User
 from app.services.errors import (
     AlreadyInFullSpace,
     ConversationNotFound,
@@ -382,6 +382,13 @@ def leave_space(session, *, user_id: int, space_id: int) -> bool:
     # 表现就是 `DELETE FROM couple_spaces` 先发出去，子表还在，外键报错。
     #
     # 顺序：消息（挂在会话上）→ 会话和记忆（挂在空间上）→ 空间。
+    # 提议表外键指着会话和记忆，必须先于这两者删掉。
+    for proposal in session.exec(
+        select(MemoryProposal).where(MemoryProposal.space_id == space_id)
+    ).all():
+        session.delete(proposal)
+    session.flush()
+
     conversations = session.exec(
         select(Conversation).where(Conversation.space_id == space_id)
     ).all()

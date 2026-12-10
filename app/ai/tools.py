@@ -40,6 +40,27 @@ def local_today(now: datetime | None = None) -> date:
     return (now or datetime.now(LOCAL_TZ)).astimezone(LOCAL_TZ).date()
 
 
+def next_annual(month: int, day: int, today: date) -> date:
+    """下一次这个月-日，包含今天。
+
+    2 月 29 日在平年不存在。这里跳到下一个真能写下这一天的年份，
+    不把 2 月 28 日或 3 月 1 日算成「到了」。2100 不是闰年，所以最多看 12 年。
+    """
+    if not 1 <= month <= 12 or not 1 <= day <= 31:
+        raise ValueError(f"不是合法的月-日：{month}-{day}")
+    year = today.year
+    for _ in range(12):
+        try:
+            candidate = date(year, month, day)
+        except ValueError:
+            year += 1
+            continue
+        if candidate >= today:
+            return candidate
+        year += 1
+    raise ValueError(f"找不到 {month:02d}-{day:02d} 的下一次日期")
+
+
 def parse_date(text: str) -> date:
     """把 `YYYY-MM-DD` 解析成 date，失败时抛**模型能读懂**的错误。"""
     try:
@@ -109,7 +130,32 @@ def search_nearby(keyword: str, radius: int = 3000) -> str:
     return search_nearby_places(keyword, radius=radius, place=None)
 
 
-TOOLS = [today, days_between, add_days, search_nearby]
+@tool
+def propose_memory(
+    content: str,
+    subject: str,
+    category: str = "其他",
+    supersedes_id: int = 0,
+) -> str:
+    """提议记下一条记忆，但不要写入。
+
+    只有用户明确说「记住 / 记下」，或刚说出稳定的偏好、忌口、约定时才调用。
+    闲聊不要调用。调用之后必须请用户确认。确认之前不能说已经记下了。
+    这和人设里「默认不记录、须经用户同意」是同一件事：这个工具只负责提议。
+
+    Args:
+        content: 要记的那句话，用陈述句，不要带「请记住」。
+        subject: self 表示关于当前说话人，partner 表示关于对方，both 表示关于我们俩。
+        category: 饮食、纪念日、喜好、习惯、其他。拿不准就用其他。
+        supersedes_id: 这是在改一条已有记忆（口味变了、说得更具体了）时，填那条的 id。
+            没有旧记忆就填 0。
+    """
+    # 真正写入待确认记录的是聊天服务注入的回调。这里留一句兜底，
+    # 避免有人直接 invoke 时假装已经记下。
+    return "这一轮没有把提议送出去。不要说已经记下了。"
+
+
+TOOLS = [today, days_between, add_days, search_nearby, propose_memory]
 
 TOOLS_BY_NAME = {each.name: each for each in TOOLS}
 

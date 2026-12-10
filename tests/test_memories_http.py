@@ -35,7 +35,18 @@ def test_add_returns_201_and_shape(client, demo):
 
     assert r.status_code == 201
     body = r.json()
-    assert set(body) == {"id", "content", "category", "created_by", "created_at"}
+    assert set(body) == {
+        "id",
+        "content",
+        "category",
+        "created_by",
+        "created_at",
+        "subject",
+        "subject_user_id",
+        "about",
+    }
+    assert body["subject"] == "unspecified"
+    assert body["about"] == "未指定是关于谁"
     assert body["content"] == "我不吃香菜"
     assert body["created_by"] == demo["hong"]
 
@@ -113,3 +124,38 @@ def test_non_member_cannot_delete(client, demo):
 def test_delete_missing_memory_404(client, demo):
     r = client.delete("/api/memories/999999", headers=headers_for(demo, "ming"))
     assert r.status_code == 404
+
+
+def test_subject_is_relative_to_the_reader(client, demo):
+    """小明记下「关于我」，小红打开同一条时要看到「关于对方」。"""
+    created = client.post(
+        f"/api/spaces/{demo['space_a']}/memories",
+        json={"content": "不吃香菜", "category": "饮食", "subject": "self"},
+        headers=headers_for(demo, "ming"),
+    )
+    assert created.status_code == 201
+    assert created.json()["about"] == "关于你（小明）"
+
+    listed = memories(client, demo, "hong").json()
+    assert listed[0]["about"] == "关于对方（小明）"
+    assert listed[0]["content"] == "不吃香菜"
+
+
+def test_partner_can_update_memory_non_member_cannot(client, demo):
+    memory_id = add(client, demo, "ming", content="我不吃香菜").json()["id"]
+
+    denied = client.patch(
+        f"/api/memories/{memory_id}",
+        json={"content": "我现在吃香菜了"},
+        headers=headers_for(demo, "gang"),
+    )
+    assert denied.status_code == 403
+
+    updated = client.patch(
+        f"/api/memories/{memory_id}",
+        json={"content": "我现在吃香菜了", "subject": "self"},
+        headers=headers_for(demo, "hong"),
+    )
+    assert updated.status_code == 200
+    assert updated.json()["content"] == "我现在吃香菜了"
+    assert updated.json()["about"] == "关于你（小红）"

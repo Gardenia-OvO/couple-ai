@@ -60,12 +60,12 @@ test("addMemory：正文和类别都进请求体", async () => {
 
   assert.equal(last().method, "POST");
   assert.equal(last().url, "/api/spaces/7/memories");
-  assert.deepEqual(JSON.parse(last().body), { content: "我不吃香菜", category: "饮食" });
+  assert.deepEqual(JSON.parse(last().body), { content: "我不吃香菜", category: "饮食", subject: "self" });
 });
 
 test("addMemory：不传类别时用默认的「其他」", async () => {
   await api.addMemory(7, "纪念日是 3 月 2 日");
-  assert.deepEqual(JSON.parse(last().body), { content: "纪念日是 3 月 2 日", category: "其他" });
+  assert.deepEqual(JSON.parse(last().body), { content: "纪念日是 3 月 2 日", category: "其他", subject: "self" });
 });
 
 test("deleteMemory：DELETE /api/memories/{id}", async () => {
@@ -77,6 +77,12 @@ test("deleteMemory：DELETE /api/memories/{id}", async () => {
   assert.equal(await api.deleteMemory(12), null, "204 没有响应体，不能当 JSON 解析");
   assert.equal(last().method, "DELETE");
   assert.equal(last().url, "/api/memories/12");
+});
+
+test("acceptProposal：确认走 POST，不会当成已经记下", async () => {
+  await api.acceptProposal(4);
+  assert.equal(last().method, "POST");
+  assert.equal(last().url, "/api/memory-proposals/4/accept");
 });
 
 test("createConversation：POST 到空间的会话列表", async () => {

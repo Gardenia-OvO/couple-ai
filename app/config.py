@@ -67,6 +67,9 @@ def production_problems(env=None) -> list[str]:
     if not (source.get("DEEPSEEK_API_KEY") or "").strip():
         problems.append("DEEPSEEK_API_KEY 没配：第一个用户发消息时才会报错")
 
+    if (source.get("CHAT_STUB") or "").strip() == "1":
+        problems.append("CHAT_STUB=1：那是没有密钥时的本地演示替身，不能用于生产")
+
     return problems
 
 

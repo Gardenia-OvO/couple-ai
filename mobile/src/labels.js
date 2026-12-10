@@ -47,7 +47,13 @@ const TOOL_STATUS = {
   days_between: "两个日期差几天",
   add_days: "往后数几天",
   search_nearby: "附近的地点",
+  propose_memory: "要不要记下",
 };
+
+/** 记忆主体用后端已经按当前用户换算好的 about。没有就显示未指定，不自己猜。 */
+export function memoryAbout(memory) {
+  return memory?.about || "未指定";
+}
 
 export function toolStatus(name) {
   if (!name) return "";

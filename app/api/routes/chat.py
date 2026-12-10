@@ -18,7 +18,7 @@ from sqlmodel import Session
 
 from app.api.deps import current_user_id
 from app.db import get_session
-from app.schemas import ChatRequest, ChatResponse
+from app.schemas import ChatRequest, ChatResponse, ProposalOut
 from app.services.chat_service import prepare_turn, send_message, stream_reply
 
 router = APIRouter(prefix="/spaces", tags=["对话"])
@@ -43,6 +43,7 @@ def chat(
     session: Session = Depends(get_session),
     user_id: int = Depends(current_user_id),
 ) -> ChatResponse:
+    proposals: list = []
     answer = send_message(
         session,
         user_id=user_id,
@@ -51,8 +52,9 @@ def chat(
         conversation_id=payload.conversation_id,
         latitude=payload.latitude,
         longitude=payload.longitude,
+        proposals_out=proposals,
     )
-    return ChatResponse(answer=answer)
+    return ChatResponse(answer=answer, proposals=[ProposalOut.model_validate(item) for item in proposals])
 
 
 @router.post("/{space_id}/chat/stream", summary="发一条消息（流式）")
@@ -89,7 +91,10 @@ def chat_stream(
                 elif kind == "tool":
                     # 让客户端知道「在干活」，而不是看起来卡住了
                     yield sse({"tool": value})
-                else:
+                elif kind == "proposal":
+                    # 还没写入。客户端拿这帧画「要记下吗」。
+                    yield sse({"proposal": value})
+                elif kind == "ping":
                     # 心跳：SSE 里以冒号开头的行是注释，任何客户端都会忽略它，
                     # 但它在网络上是一个真实字节，足以让中间层知道连接活着。
                     yield ": ping\n\n"

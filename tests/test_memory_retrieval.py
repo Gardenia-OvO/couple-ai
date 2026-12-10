@@ -95,7 +95,9 @@ def test_no_duplicate_when_a_memory_is_both_relevant_and_recent(session, demo):
 def test_empty_space_still_returns_no_memories(session, demo):
     """一条记忆都没有时，prompt 里不该出现「已经记下的事」这个标题。"""
     from app.ai.chat import system_prompt
+    from app.services.chat_service import MEMORY_SECTION_TITLE
 
     system = ask(session, demo, "今晚吃什么")
 
-    assert system == system_prompt
+    assert system.startswith(system_prompt)
+    assert MEMORY_SECTION_TITLE not in system

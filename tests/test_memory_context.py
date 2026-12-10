@@ -8,7 +8,7 @@
 """
 
 from app.models import Memory
-from app.services.chat_service import MEMORY_USAGE_RULES, send_message
+from app.services.chat_service import MEMORY_SECTION_TITLE, MEMORY_USAGE_RULES, send_message
 from app.services.memory_service import MEMORY_CONTEXT_LIMIT, MEMORY_TOP_K
 
 from tests.helpers import make_stream
@@ -51,11 +51,16 @@ def test_no_memory_keeps_prompt_untouched(session, demo):
     否则 prompt 里会多出一条指向空列表的规则。
     """
     from app.ai.chat import system_prompt
+    from app.ai.couple_prompt import PROFILE_SECTION_TITLE
 
     system = ask(session, demo)
 
-    assert system == system_prompt
+    # 没有记忆时不出现记忆那一节。双方资料会在，因为已经知道是谁在说话。
+    assert system.startswith(system_prompt)
+    assert "默认不记录" in system
+    assert MEMORY_SECTION_TITLE not in system
     assert MEMORY_USAGE_RULES not in system
+    assert PROFILE_SECTION_TITLE in system
 
 
 def test_memory_section_carries_usage_rules(session, demo):

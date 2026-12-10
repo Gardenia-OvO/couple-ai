@@ -50,6 +50,12 @@ def get_model() -> ChatOpenAI:
     没配 Key 的环境（别人 clone 下来、CI、纯跑测试）连导入都会失败。
     导入模块应该是「把工具拿进工具箱」，不是「开始干活」。
     """
+    # 演示替身不进缓存：它不需要密钥，也不该在环境变量关掉之后还占着客户端。
+    if os.getenv("CHAT_STUB") == "1":
+        from app.ai.stub_model import StubModel
+
+        return StubModel()
+
     global _model
     if _model is None:
         api_key = os.getenv("DEEPSEEK_API_KEY")

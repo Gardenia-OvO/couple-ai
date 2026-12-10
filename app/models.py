@@ -122,6 +122,34 @@ class Memory(SQLModel, table=True):
     content: str = Field(sa_type=CONTENT)
     category: str = Field(default="其他")
     created_by: int | None = Field(default=None, foreign_key="users.id")
+    # 主体是相对「当时的说话人」的：self=关于我，partner=关于对方，both=关于我们俩。
+    # 老数据没有这个概念，默认 unspecified，不猜成某一个人。
+    # subject_user_id 是当时说「我」的那个人。换一个人看提示词时，self/partner 要对调。
+    subject: str = Field(default="unspecified")
+    subject_user_id: int | None = Field(default=None, foreign_key="users.id")
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class MemoryProposal(SQLModel, table=True):
+    """还没经用户确认的记忆提议。
+
+    模型只能写到这张表。真正的 memories 行要等用户点确认。
+    这样「默认不记录」不是一句提示词，而是模型手里没有写入工具。
+    """
+
+    __tablename__ = "memory_proposals"
+
+    id: int | None = Field(default=None, primary_key=True)
+    space_id: int = Field(foreign_key="couple_spaces.id", index=True)
+    conversation_id: int | None = Field(default=None, foreign_key="conversations.id")
+    proposed_by: int = Field(foreign_key="users.id")
+    content: str = Field(sa_type=CONTENT)
+    category: str = Field(default="其他")
+    subject: str = Field(default="both")
+    # 口味变了、说得更具体了：确认后改这一条，而不是再插一条。
+    supersedes_id: int | None = Field(default=None, foreign_key="memories.id")
+    status: str = Field(default="pending")
+    memory_id: int | None = Field(default=None, foreign_key="memories.id")
     created_at: datetime = Field(default_factory=utcnow)
 
 class RefreshToken(SQLModel, table=True):

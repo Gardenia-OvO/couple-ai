@@ -9,7 +9,7 @@
 import { ref, watch } from "vue";
 
 import { api } from "./api.js";
-import { canDeleteMemory, nameOf, shortDate } from "./labels.js";
+import { canDeleteMemory, memoryAbout, nameOf, shortDate } from "./labels.js";
 
 const props = defineProps({
   space: { type: Object, default: null },
@@ -24,6 +24,12 @@ const CATEGORIES = ["饮食", "纪念日", "喜好", "习惯", "其他"];
 const rows = ref([]);
 const content = ref("");
 const category = ref("其他");
+const subject = ref("self");
+const SUBJECTS = [
+  { value: "self", label: "关于我" },
+  { value: "partner", label: "关于对方" },
+  { value: "both", label: "关于我们俩" },
+];
 const busy = ref(false);
 const loading = ref(false);
 const error = ref("");
@@ -55,7 +61,7 @@ async function add() {
   busy.value = true;
   error.value = "";
   try {
-    const created = await api.addMemory(props.space.id, text, category.value);
+    const created = await api.addMemory(props.space.id, text, category.value, subject.value);
     rows.value = [created, ...rows.value];
     content.value = "";
   } catch (e) {
@@ -99,6 +105,9 @@ async function remove(row) {
         />
       </label>
       <div class="row">
+        <select v-model="subject" :disabled="busy">
+          <option v-for="one in SUBJECTS" :key="one.value" :value="one.value">{{ one.label }}</option>
+        </select>
         <select v-model="category" :disabled="busy">
           <option v-for="one in CATEGORIES" :key="one" :value="one">{{ one }}</option>
         </select>
@@ -115,6 +124,7 @@ async function remove(row) {
 
       <article v-for="row in rows" :key="row.id" class="item">
         <div class="meta">
+          <span class="tag">{{ memoryAbout(row) }}</span>
           <span class="tag">{{ row.category }}</span>
           <span>{{ nameOf(row.created_by, me?.id, members) }}</span>
           <span class="dot">·</span>

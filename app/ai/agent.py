@@ -57,7 +57,7 @@ def _text_of(message) -> str:
     )
 
 
-def _run_one(call: dict, *, place=None) -> str:
+def _run_one(call: dict, *, place=None, propose=None) -> str:
     """执行一个工具调用，**任何**失败都折成一句模型能读的文本。
 
     `search_nearby` 不走 `tool.invoke`：位置是这一轮请求的事实（手机定位
@@ -69,7 +69,17 @@ def _run_one(call: dict, *, place=None) -> str:
     args = call.get("args") or {}
     tool = TOOLS_BY_NAME.get(name)
 
-    if name == "search_nearby":
+    if name == "propose_memory":
+        # 和 search_nearby 一样：真正的副作用不在工具函数体里。
+        # 没有注入回调时，模型只能得到「没记下」，不能靠直接 invoke 写库。
+        if propose is None:
+            content = "现在不能提议记下。请告诉用户还没记住，不要假装已经记下。"
+        else:
+            try:
+                content = str(propose(args if isinstance(args, dict) else {}))
+            except Exception as exc:  # noqa: BLE001 —— 提议失败不该变成 500
+                content = f"提议失败：{exc}。不要说已经记下了。"
+    elif name == "search_nearby":
         try:
             content = search_nearby_places(
                 args.get("keyword"),
@@ -92,12 +102,14 @@ def _run_one(call: dict, *, place=None) -> str:
     return content
 
 
-def _append_tool_messages(transcript: list[BaseMessage], calls: list[dict], *, place=None) -> None:
+def _append_tool_messages(
+    transcript: list[BaseMessage], calls: list[dict], *, place=None, propose=None
+) -> None:
     """把一轮工具调用的结果按 id 回填进 transcript。"""
     for call in calls:
         transcript.append(
             ToolMessage(
-                content=_run_one(call, place=place),
+                content=_run_one(call, place=place, propose=propose),
                 # id 必须回填：模型一次要多个工具时，靠它把结果和请求对上。
                 tool_call_id=call.get("id") or call.get("name", "unknown"),
             )
@@ -110,6 +122,7 @@ def run_tools(
     model=None,
     max_rounds: int | None = None,
     place=None,
+    propose=None,
 ) -> tuple[str, list[BaseMessage]]:
     """跑完一整轮（可能含若干次工具往返），返回最终回答和完整 transcript。
 
@@ -137,7 +150,7 @@ def run_tools(
         if not calls:
             return _text_of(reply), transcript
 
-        _append_tool_messages(transcript, calls, place=place)
+        _append_tool_messages(transcript, calls, place=place, propose=propose)
 
     # 额度用完还想要工具：摘掉工具再问一次，逼它拿现有信息作答。
     final = llm.invoke(transcript)
@@ -151,6 +164,8 @@ def stream_tools(
     model=None,
     max_rounds: int | None = None,
     place=None,
+    propose=None,
+    proposals=None,
 ):
     """流式版：一边收模型的片、一边把文字交出去；要工具时先报一声再执行。
 
@@ -158,6 +173,7 @@ def stream_tools(
 
         ("delta", "文字")     模型正在说的正文，收到就转发
         ("tool",  "today")    马上要执行某个工具
+        ("proposal", {...})   propose_memory 生成了一条待确认记忆。还没写入。
 
     **为什么要单独报一声 tool**：工具往返期间一个字节都不发，客户端只能看到
     连接安安静静地待着。多一帧就等于告诉它「还活着，在干活」。这也是流式
@@ -170,6 +186,8 @@ def stream_tools(
     llm = model if model is not None else get_model()
     bound = llm.bind_tools(TOOLS)
     rounds = MAX_TOOL_ROUNDS if max_rounds is None else max_rounds
+    if proposals is None:
+        proposals = []
 
     transcript = list(messages)
 
@@ -193,7 +211,10 @@ def stream_tools(
 
         for call in calls:
             yield "tool", call.get("name")
-        _append_tool_messages(transcript, calls, place=place)
+        before = len(proposals)
+        _append_tool_messages(transcript, calls, place=place, propose=propose)
+        for item in proposals[before:]:
+            yield "proposal", item
 
     # 额度用完：摘掉工具，把最后的正文流完
     for chunk in llm.stream(transcript):

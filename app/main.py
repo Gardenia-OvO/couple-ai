@@ -40,6 +40,7 @@ from app.services.errors import (
     AlreadyInFullSpace,
     ConversationNotFound,
     MemoryNotFound,
+    ProposalNotFound,
     NotMemoryOwner,
     InvalidCurrentPassword,
     InvalidInviteCode,
@@ -147,6 +148,11 @@ def _already_in_full_space(request, exc):
 @app.exception_handler(MemoryNotFound)
 def _memory_not_found(request, exc):
     return JSONResponse(status_code=404, content={"error": "MemoryNotFound", "detail": str(exc)})
+
+
+@app.exception_handler(ProposalNotFound)
+def _proposal_not_found(request, exc):
+    return JSONResponse(status_code=404, content={"error": "ProposalNotFound", "detail": str(exc)})
 
 
 @app.exception_handler(NotMemoryOwner)

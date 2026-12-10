@@ -77,7 +77,8 @@ def test_tool_round_trip_saves_only_the_final_answer(client, demo, session, monk
     response = post_chat(client, demo, "ming", "今天几号？")
 
     assert response.status_code == 200
-    assert response.json() == {"answer": "今天是 2026 年 11 月 22 日，星期日。"}
+    assert response.json()["answer"] == "今天是 2026 年 11 月 22 日，星期日。"
+    assert response.json()["proposals"] == []
 
     # ① 只落两条：tool 往返属于过程，不是对话内容
     assert saved_messages(session) == [

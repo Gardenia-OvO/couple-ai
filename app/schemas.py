@@ -20,9 +20,22 @@ class ChatRequest(SQLModel):
     longitude: float | None = None
 
 
+class ProposalOut(SQLModel):
+    """一条还没写入的记忆提议。确认之前 memories 表里没有它。"""
+    id: int
+    content: str
+    category: str
+    subject: str
+    about: str
+    note: str
+    supersedes_id: int | None = None
+    status: str = "pending"
+
+
 class ChatResponse(SQLModel):
-    """回答"""
+    """回答。proposals 为空表示这一轮没有新的待确认记忆。"""
     answer: str
+    proposals: list[ProposalOut] = []
 
 class RegisterRequest(SQLModel):
     """注册。
@@ -188,15 +201,38 @@ class ChangePasswordRequest(SQLModel):
 # ── 长期记忆（第五天 · B 块）──────────────────────────────────
 
 class CreateMemoryRequest(SQLModel):
-    """记一条。类别给默认值，前端只填正文也能用。"""
+    """记一条。类别给默认值，前端只填正文也能用。
+
+    `subject` 不传就是未指定。self / partner / both 相对当前用户。
+    """
     content: str
     category: str = "其他"
+    subject: str | None = None
+
+
+class UpdateMemoryRequest(SQLModel):
+    """改一条。只动提交了的字段。"""
+    content: str | None = None
+    category: str | None = None
+    subject: str | None = None
 
 
 class MemoryOut(SQLModel):
-    """一条记忆。带 created_by，前端才能标「谁记的」——它同时是删除权限的依据。"""
+    """一条记忆。带 created_by，前端才能标「谁记的」——它同时是删除权限的依据。
+
+    `about` 是按当前请求的人换算过的主体，不是库里的原始枚举。
+    """
     id: int
     content: str
     category: str
     created_by: int | None
     created_at: datetime
+    subject: str = "unspecified"
+    subject_user_id: int | None = None
+    about: str = "未指定是关于谁"
+
+
+class AcceptProposalOut(SQLModel):
+    """确认提议的结果。action 是 created / updated / duplicate。"""
+    memory: MemoryOut
+    action: str

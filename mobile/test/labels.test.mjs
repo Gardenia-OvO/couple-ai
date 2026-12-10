@@ -13,6 +13,7 @@ import {
   nameOf,
   senderLabel,
   shortDate,
+  memoryAbout,
   toolStatus,
 } from "../src/labels.js";
 
@@ -70,6 +71,16 @@ test("canDeleteMemory：只能删自己记的", () => {
 
 test("shortDate：ISO 时间只取月日", () => {
   assert.equal(shortDate("2026-03-02T12:00:00"), "3月2日");
+});
+
+test("memoryAbout：用后端换算好的 about，没有就不猜", () => {
+  assert.equal(memoryAbout({ about: "关于对方" }), "关于对方");
+  assert.equal(memoryAbout({}), "未指定");
+  assert.equal(memoryAbout(null), "未指定");
+});
+
+test("toolStatus：提议记下有一句人话", () => {
+  assert.equal(toolStatus("propose_memory"), "要不要记下");
 });
 
 test("shortDate：解析不了就给空串，不显示 Invalid Date", () => {

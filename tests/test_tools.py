@@ -128,7 +128,13 @@ def test_bad_date_returns_readable_text_not_exception(bad):
 
 def test_tool_names_are_what_the_model_will_call():
     assert TOOLS_BY_NAME == {each.name: each for each in TOOLS}
-    assert set(TOOLS_BY_NAME) == {"today", "days_between", "add_days", "search_nearby"}
+    assert set(TOOLS_BY_NAME) == {
+        "today",
+        "days_between",
+        "add_days",
+        "search_nearby",
+        "propose_memory",
+    }
 
 
 def test_every_tool_declares_usage_and_arguments():
@@ -150,6 +156,10 @@ def test_every_tool_declares_usage_and_arguments():
     assert nearby["required"] == ["keyword"]
     assert "radius" in nearby["properties"]
     assert "约会" in TOOLS_BY_NAME["search_nearby"].description
+
+    propose = TOOLS_BY_NAME["propose_memory"].tool_call_schema.model_json_schema()
+    assert set(propose["required"]) == {"content", "subject"}
+    assert "默认不记录" in TOOLS_BY_NAME["propose_memory"].description or "确认" in TOOLS_BY_NAME["propose_memory"].description
 
 
 def test_today_is_a_string_with_a_parseable_date():

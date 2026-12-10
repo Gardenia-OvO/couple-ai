@@ -58,5 +58,9 @@ class MemoryNotFound(Exception):
     """记忆不存在。"""
 
 
+class ProposalNotFound(Exception):
+    """记忆提议不存在。"""
+
+
 class NotMemoryOwner(Exception):
     """是空间成员，但这条记忆不是你记的。"""

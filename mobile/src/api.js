@@ -262,11 +262,27 @@ export const api = {
     return request(`/api/spaces/${spaceId}/memories`);
   },
 
-  addMemory(spaceId, content, category = "其他") {
+  addMemory(spaceId, content, category = "其他", subject = "self") {
     return request(`/api/spaces/${spaceId}/memories`, {
       method: "POST",
-      body: { content, category },
+      body: { content, category, subject },
     });
+  },
+
+  updateMemory(memoryId, changes) {
+    return request(`/api/memories/${memoryId}`, { method: "PATCH", body: changes });
+  },
+
+  proposals(spaceId) {
+    return request(`/api/spaces/${spaceId}/memory-proposals`);
+  },
+
+  acceptProposal(proposalId) {
+    return request(`/api/memory-proposals/${proposalId}/accept`, { method: "POST", body: {} });
+  },
+
+  dismissProposal(proposalId) {
+    return request(`/api/memory-proposals/${proposalId}/dismiss`, { method: "POST", body: {} });
   },
 
   /**
@@ -284,6 +300,7 @@ export const api = {
  * 回调对应后端发的五种帧：
  *   onDelta  → {"delta": "..."}   正文，往里拼
  *   onTool   → {"tool": "today"}  要去查东西了，可以显示状态
+ *   onProposal → {"proposal": {...}}  待确认的记忆，还没写入
  *   onPing   → : ping             心跳，证明连接没死
  *   onDone   → {"done": true}     整轮成功且已落库
  *   onError  → {"error": "..."}   中途失败，已拼的半句要丢掉
@@ -362,7 +379,7 @@ export async function streamChat(spaceId, content, handlers, conversationId = nu
           continue;
         }
 
-        const { delta, tool, done: finished, error } = event.payload;
+        const { delta, tool, proposal, done: finished, error } = event.payload;
         if (error) {
           // 标出来：这是**服务端说这一轮失败了**（库里没写），和「网线断了」
           // 不是一回事。前者该把气泡撤掉，后者该保留并去后台找补。
@@ -371,6 +388,7 @@ export async function streamChat(spaceId, content, handlers, conversationId = nu
           throw failure;
         }
         if (tool) handlers.onTool?.(tool);
+        if (proposal) handlers.onProposal?.(proposal);
         if (delta) handlers.onDelta?.(delta);
         if (finished) {
           handlers.onDone?.();

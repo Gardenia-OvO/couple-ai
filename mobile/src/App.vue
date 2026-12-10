@@ -63,6 +63,7 @@ const messages = ref([]);
 const input = ref("");
 const tool = ref("");
 const pings = ref(0);
+const pendingProposals = ref([]);
 const busy = ref(false);
 const error = ref("");
 const scroller = ref(null);
@@ -256,6 +257,36 @@ async function refreshConversations() {
   conversations.value = await api.conversations(space.value.id);
 }
 
+async function refreshProposals() {
+  if (!space.value) {
+    pendingProposals.value = [];
+    return;
+  }
+  try {
+    pendingProposals.value = await api.proposals(space.value.id);
+  } catch {
+    // 提议列表失败不该挡住聊天
+  }
+}
+
+async function acceptProposal(item) {
+  try {
+    await api.acceptProposal(item.id);
+    pendingProposals.value = pendingProposals.value.filter((one) => one.id !== item.id);
+  } catch (e) {
+    error.value = e.message;
+  }
+}
+
+async function dismissProposal(item) {
+  try {
+    await api.dismissProposal(item.id);
+    pendingProposals.value = pendingProposals.value.filter((one) => one.id !== item.id);
+  } catch (e) {
+    error.value = e.message;
+  }
+}
+
 /** 进入某个空间：拉列表和成员，然后**开一个新的空会话** */
 async function enterSpace(next) {
   space.value = next;
@@ -265,11 +296,13 @@ async function enterSpace(next) {
     conversationId.value = null;
     messages.value = [];
     hasMore.value = false;
+    pendingProposals.value = [];
     page.value = "chat";
     return;
   }
   await loadSpaceContext();
   beginNewConversation();
+  await refreshProposals();
 }
 
 /**
@@ -447,6 +480,12 @@ async function send() {
         onTool: (name) => {
           tool.value = name;
         },
+        onProposal: (proposal) => {
+          tool.value = "";
+          if (!pendingProposals.value.some((one) => one.id === proposal.id)) {
+            pendingProposals.value = [...pendingProposals.value, proposal];
+          }
+        },
         onPing: () => {
           pings.value += 1;
         },
@@ -536,6 +575,7 @@ async function signOut() {
   page.value = "chat";
   sidebarOpen.value = false;
   messages.value = [];
+  pendingProposals.value = [];
   registerPhone.value = "";
 }
 
@@ -767,6 +807,19 @@ onMounted(async () => {
 
           <span v-if="message.streaming" class="caret">|</span>
         </div>
+      </div>
+
+      <div v-if="pendingProposals.length" class="proposals">
+        <article v-for="item in pendingProposals" :key="item.id" class="proposal">
+          <p class="proposal-title">要记下这条吗？还没有写入。</p>
+          <p class="proposal-meta">{{ item.about }} · {{ item.category }}</p>
+          <p class="proposal-content">{{ item.content }}</p>
+          <p class="hint">{{ item.note }}</p>
+          <div class="proposal-actions">
+            <button class="send" :disabled="busy" @click="acceptProposal(item)">记下</button>
+            <button class="older" :disabled="busy" @click="dismissProposal(item)">不用</button>
+          </div>
+        </article>
       </div>
 
       <p v-if="tool" class="status">正在查 {{ toolStatus(tool) }}…</p>
@@ -1234,4 +1287,16 @@ button:disabled { opacity: .4; }
 }
 .md a { color: var(--accent-a); }
 .md hr { border: none; border-top: 1px solid var(--line); margin: 12px 0; }
+.proposals { display: flex; flex-direction: column; gap: 8px; margin: 0 0 8px; }
+.proposal {
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: #fff;
+}
+.proposal-title { margin: 0; font-size: 13px; font-weight: 600; }
+.proposal-meta { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
+.proposal-content { margin: 6px 0 0; font-size: 15px; }
+.proposal-actions { display: flex; gap: 8px; margin-top: 8px; }
+.proposal-actions .send, .proposal-actions .older { width: auto; padding: 8px 16px; }
 </style>
