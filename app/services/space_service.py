@@ -80,27 +80,32 @@ def create_conversation(session, *, user_id: int, space_id: int, title: str = ""
 def get_or_create_conversation(
     session, *, space_id: int, user_id: int, title_seed: str, conversation_id: int | None = None
 ) -> Conversation:
-    """定位这次要写进哪个会话。
+    """定位这次要写进哪个会话。会话属于创建它的那个人，不是整个空间。
 
     三种情况，优先级从高到低：
-      ① 调用方点名了 conversation_id —— 用它，但必须属于这个空间；
-      ② 没点名 —— 接着这个空间「最近在聊」的那个；
-      ③ 一个都没有 —— 新建。
+      ① 调用方点名了 conversation_id —— 必须属于这个空间，并且是这个人自己的；
+      ② 没点名 —— 接着这个人自己最近在聊的那个；
+      ③ 一个都没有 —— 新建，created_by 记成这个人。
 
-    ①的校验不能省：会话 id 是自增的，猜起来毫不费力。少了 space_id 这一比对，
-    「属于另一个空间的会话」就会被接管，而那条路径不发 403、也不报错。
+    ①对不上就 404，不说「这是别人的」。会话 id 是自增的，另一半猜得到。
     """
     if conversation_id is not None:
         conversation = session.get(Conversation, conversation_id)
-        # 不存在和「属于别的空间」都回 404：不能让人用 id 探测别人的会话存不存在
-        if conversation is None or conversation.space_id != space_id:
+        # 不存在、属于别的空间、或不是这个人自己的会话，都回 404。
+        # 另一半猜到 id 也不该知道「有这么一个会话」。
+        if (
+            conversation is None
+            or conversation.space_id != space_id
+            or conversation.created_by != user_id
+        ):
             raise ConversationNotFound(f"会话 {conversation_id} 不存在")
         return conversation
 
-    # 1. 查这个空间最近活跃的会话
+    # 1. 只接着「我自己」最近活跃的会话。另一半的会话不在这里。
+    #    created_by 为空的老会话也不接着：归属判断不了，就不能让人接着聊。
     conversation = session.exec(
         select(Conversation)
-        .where(Conversation.space_id == space_id)
+        .where(Conversation.space_id == space_id, Conversation.created_by == user_id)
         .order_by(Conversation.updated_at.desc(), Conversation.id.desc())
     ).first()
 
@@ -132,12 +137,14 @@ def require_conversation_member(session, *, user_id: int, conversation_id: int) 
     if conversation is None:
         raise ConversationNotFound(f"会话 {conversation_id} 不存在")
 
-    # ② 反查所属空间，再复用空间那边的成员校验。
-    #    不自己再写一遍的原因：require_membership 里还多查了「空间存不存在」，
-    #    那是脏数据（space_id 指向已删空间）唯一的兜底。
+    # ② 不是这个空间的成员：403。和「会话不存在」分开，沿用原来的空间边界。
     require_membership(session, user_id=user_id, space_id=conversation.space_id)
 
-    # ③ 通过就把记录交出去，让调用方不用再查一次
+    # ③ 是成员，但会话不是这个人的（或还没能判断归属）：按不存在处理。
+    #    不返回 403，否则另一半就知道「有这么一个会话，只是不让你看」。
+    if conversation.created_by != user_id:
+        raise ConversationNotFound(f"会话 {conversation_id} 不存在")
+
     return conversation
 
 
@@ -161,12 +168,12 @@ def list_my_spaces(session, *, user_id: int) -> list[CoupleSpace]:
 
 
 def list_conversations(session, *, user_id: int, space_id: int) -> list[Conversation]:
-    """某个空间的会话列表，最近活跃在前。
+    """这个人在这个空间里的会话，最近活跃在前。另一半的会话不在里面。
 
     约束：
       - 先校验成员（复用 require_membership）：非成员要**抛异常**，不是返回空列表
-      - 排序必须和 get_or_create_conversation 里那句一致。不一致的后果：
-        界面上第一个会话，和真正被续写的那个会话，会是两个不同的东西
+      - 只列 created_by 是这个人的会话。归属为空的老会话谁也不列
+      - 排序必须和 get_or_create_conversation 里那句一致
     """
     # ① 先过准入。注意这里不需要返回值——校验通过就够了
     require_membership(session, user_id=user_id, space_id=space_id)
@@ -183,7 +190,11 @@ def list_conversations(session, *, user_id: int, space_id: int) -> list[Conversa
     )
     return session.exec(
         select(Conversation)
-        .where(Conversation.space_id == space_id, has_message)
+        .where(
+            Conversation.space_id == space_id,
+            Conversation.created_by == user_id,
+            has_message,
+        )
         .order_by(Conversation.updated_at.desc(), Conversation.id.desc())
     ).all()
 

@@ -47,12 +47,9 @@ test("senderLabel：旧消息（没有发送者）不猜", () => {
   assert.equal(senderLabel({ role: "user", userId: null }, 1, members), "");
 });
 
-test("senderLabel：对方说的显示对方名字", () => {
-  assert.equal(senderLabel({ role: "user", userId: 2 }, 1, members), "hong");
-});
-
-test("senderLabel：自己说的显示「我」", () => {
-  assert.equal(senderLabel({ role: "user", userId: 1 }, 1, members), "我");
+test("senderLabel：私聊里不再标说话人，自己和对方都不写名字", () => {
+  assert.equal(senderLabel({ role: "user", userId: 2 }, 1, members), "");
+  assert.equal(senderLabel({ role: "user", userId: 1 }, 1, members), "");
 });
 
 test("isMine：只有 id 对得上才算自己的", () => {

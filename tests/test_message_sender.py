@@ -101,19 +101,26 @@ def test_two_members_are_told_apart(client, demo, session, monkeypatch):
 # ── 接口 ──────────────────────────────────────────────────────
 
 
-def test_history_exposes_user_id(client, demo, session, monkeypatch):
+def test_history_exposes_user_id_only_to_the_owner(client, demo, session, monkeypatch):
     use_fake_model(monkeypatch, ["好"])
     post_chat(client, demo, "hong", "纪念日是 3 月 2 日")
 
     conversation = session.exec(select(Conversation)).first()
-    body = client.get(
+    own = client.get(
         f"/api/conversations/{conversation.id}/messages",
-        headers=headers_for(demo, "ming"),
-    ).json()
-
+        headers=headers_for(demo, "hong"),
+    )
+    assert own.status_code == 200
+    body = own.json()
     assert body["items"][0]["role"] == "user"
     assert body["items"][0]["user_id"] == demo["hong"]
     assert body["items"][1]["user_id"] is None, "AI 那条不该挂在某个人名下"
+
+    hidden = client.get(
+        f"/api/conversations/{conversation.id}/messages",
+        headers=headers_for(demo, "ming"),
+    )
+    assert hidden.status_code == 404
 
 
 # ── /auth/me ─────────────────────────────────────────────────

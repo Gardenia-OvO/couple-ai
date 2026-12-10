@@ -1,11 +1,11 @@
 """没有 DEEPSEEK_API_KEY 时的本地替身。只在 CHAT_STUB=1 时启用。
 
-它不装懂，也不会把提议写成记忆。能做的只有三件确定性的事：
-把系统提示里已经算好的倒计时原样念出来、按用户那句「记住」调用 propose_memory、
-问约会时说明自己不编造店名。生产环境禁止打开这个开关。
+它按提示词里已经算好的数字，用口语回答被问到的那一件事。
+不念规则，不把资料列成条目，也不把提议写成记忆。生产环境禁止打开这个开关。
 """
 
 import json
+import re
 
 from langchain_core.messages import AIMessage, AIMessageChunk
 
@@ -57,14 +57,116 @@ def _memory_text(text: str) -> str:
     return content or text.strip()
 
 
+def _profile_lines(system: str) -> tuple[str, str, str]:
+    speaker = partner = anniversary = ""
+    for raw in system.splitlines():
+        line = raw.strip()
+        if line.startswith("- ") and "（你）" in line:
+            speaker = line
+        elif line.startswith("- ") and "（另一半）" in line:
+            partner = line
+        elif line.startswith("- 空间纪念日"):
+            anniversary = line
+    return speaker, partner, anniversary
+
+
+def _who(line: str) -> str:
+    if not line.startswith("- "):
+        return ""
+    return line[2:].split("（", 1)[0].strip()
+
+
+def _month_day(line: str) -> str:
+    matched = re.search(r"(\d{4})-(\d{2})-(\d{2})", line or "")
+    if matched is None:
+        return ""
+    return f"{int(matched.group(2))} 月 {int(matched.group(3))} 日"
+
+
+def _days(line: str) -> str:
+    matched = re.search(r"还有 (\d+) 天", line or "")
+    return matched.group(1) if matched else ""
+
+
+def _elapsed(line: str) -> str:
+    matched = re.search(r"相差 (\d+) 天", line or "")
+    return matched.group(1) if matched else ""
+
+
+def _hobby(line: str) -> str:
+    matched = re.search(r"爱好：([^；。]+)", line or "")
+    return matched.group(1).strip() if matched else ""
+
+
+def _say_anniversary(line: str) -> str:
+    if not line:
+        return "你们还没把纪念日写在空间资料里。定了日子的话，我可以帮你们记着还剩几天。"
+    when = _month_day(line)
+    days = _days(line)
+    elapsed = _elapsed(line)
+    if "今天就是纪念日" in line:
+        together = f"在一起已经 {elapsed} 天了。" if elapsed else ""
+        return f"今天就是你们的纪念日。{together}想不想做一件很小的事？"
+    if "还没到" in line:
+        return f"这个日子还没到，是 {when}，还有 {days} 天。"
+    sentence = f"你们的纪念日是 {when}"
+    if days:
+        sentence += f"，还有 {days} 天"
+    sentence += "。"
+    if elapsed and elapsed != "0":
+        sentence += f"在一起已经 {elapsed} 天了。"
+    sentence += "要不要早点想一件小事？"
+    return sentence
+
+
+def _say_birthday(line: str, fallback: str) -> str:
+    name = _who(line) or fallback
+    if not line or "生日" not in line:
+        return f"{name}的生日还没写在资料里。"
+    if "今天就是" in line:
+        return f"今天是{name}的生日。要不要问一句想怎么过？"
+    when = _month_day(line)
+    days = _days(line)
+    sentence = f"{name}的生日是 {when}"
+    if days:
+        sentence += f"，还有 {days} 天"
+    sentence += "。"
+    return sentence
+
+
+def _say_when(text: str, system: str) -> str:
+    speaker, partner, anniversary = _profile_lines(system)
+    about_partner = any(word in text for word in ("他", "她", "对方")) and "我的" not in text
+    if "纪念日" in text and "生日" not in text:
+        return _say_anniversary(anniversary)
+    if "生日" in text or about_partner:
+        line = partner if about_partner else speaker
+        return _say_birthday(line, "对方" if about_partner else "你")
+    if anniversary:
+        return _say_anniversary(anniversary)
+    return "你们还没把生日或纪念日写在资料里。"
+
+
+def _say_outing(system: str) -> str:
+    speaker, partner, _ = _profile_lines(system)
+    bits = []
+    if speaker and _hobby(speaker):
+        bits.append(f"{_who(speaker)}喜欢{_hobby(speaker)}")
+    if partner and _hobby(partner):
+        bits.append(f"{_who(partner)}喜欢{_hobby(partner)}")
+    if bits:
+        likes = "，".join(bits)
+        return f"附近的店我这会儿查不了。{likes}。天气好的话，找个能慢慢走的地方就挺好，不必先订位子。"
+    return "附近的店我这会儿查不了。想出门的话，找个能走走的地方就行，不必先订位子。"
+
+
 def reply_to(messages) -> AIMessage:
     if messages and getattr(messages[-1], "type", "") == "tool":
-        return AIMessage(
-            content=(
-                "这条还没写进记忆，需要你确认之后才会记下。\n"
-                + (messages[-1].content or "")
-            )
-        )
+        tool_text = messages[-1].content or ""
+        # 工具说明里会写「不要说已经记下了」，不能靠这五个字判断是不是重复。
+        if "这条已经记下了" in tool_text:
+            return AIMessage(content="这件事先前就记过了，我不再重复记。")
+        return AIMessage(content="行，我先不写进去。你点一下「记下」，我就放进你们的共同记忆。")
 
     text = _last_human(messages)
     if any(word in text for word in ("记住", "记下", "帮我记")):
@@ -86,25 +188,10 @@ def reply_to(messages) -> AIMessage:
 
     system = _system_text(messages)
     if any(word in text for word in ("纪念日", "生日", "还有多久", "还有几天")):
-        picked = [
-            line.strip()
-            for line in system.splitlines()
-            if line.strip().startswith("- ")
-            and any(word in line for word in ("生日", "纪念日", "还有", "今天就是", "爱好"))
-        ]
-        body = "\n".join(picked[:6]) or "资料里没有写纪念日或生日。"
-        return AIMessage(content="按北京时间已经算好了，我没有重算：\n" + body)
-
+        return AIMessage(content=_say_when(text, system))
     if "约会" in text:
-        return AIMessage(
-            content=(
-                "这次不查具体的店，也不编造店名和距离。"
-                "可以按双方资料里的爱好、纪念日倒计时，以及已经记下的偏好来想去处。"
-                "如果地图不可用，就只给不依赖店铺的建议。"
-            )
-        )
-
-    return AIMessage(content="我在。你可以问纪念日或生日还有多久，或者说「记住：我不吃香菜」。")
+        return AIMessage(content=_say_outing(system))
+    return AIMessage(content="我在。想问纪念日或生日还剩几天，或者说一件想记住的小事，都可以。")
 
 
 def stream_chunks(message: AIMessage):

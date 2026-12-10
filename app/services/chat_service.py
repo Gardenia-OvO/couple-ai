@@ -9,7 +9,7 @@ from app.db import get_engine
 from app.models import Conversation, Message, SpaceMember, User, utcnow
 from app.ai.agent import run_tools, stream_tools
 from app.ai.chat import system_prompt
-from app.ai.couple_prompt import disambiguate, render_couple_section, spoken_line
+from app.ai.couple_prompt import disambiguate, render_couple_section
 from app.ai.places import Place, place_section, resolve_place
 from app.ai.tools import local_today
 from app.services.errors import ConversationNotFound
@@ -40,7 +40,7 @@ MEMORY_SECTION_TITLE = "## 这段关系里已经记下的事"
 # 两条都来自企划书 9.2：「检索结果是否与问题相关」「无相关记忆时能否明确
 # 说明信息不足」。第一条防的是硬扯，第二条防的是拿猜测补成记忆。
 MEMORY_USAGE_RULES = """\
-使用规则：
+内部规则（回答时不要复述，也不要把记忆一条条念出来。只把和这个问题有关的那一件说成一句人话）：
 1. 只在与当前问题确实相关时使用上面的记录；无关的就当没看见，
    不要为了让回答显得"记得"而把它们硬扯进来。
 2. 如果这些记录不足以回答问题，就直接说这件事没有记下，不要编造细节来填满。
@@ -49,6 +49,7 @@ MEMORY_USAGE_RULES = """\
 4. 要记新的，或已有记录和用户刚说的矛盾（比如口味变了），调用 propose_memory 提议。
    提议不等于已经记下。人设里「默认不记录、须经用户同意」仍然有效：用户确认之前，不要说记住了。
    改某一条时把上面的 id 放进 supersedes_id。
+   提议之后用一句口语问要不要记下。界面上会有确认卡片，不要把「还没写入」「确认后才会记下」再说一遍。
 """
 
 
@@ -138,12 +139,6 @@ def build_system_prompt(
     return "\n\n".join(parts)
 
 
-def user_line(session, *, space_id: int, user_id: int | None, content: str) -> str:
-    labels, _ = _people(session, space_id, [user_id])
-    name = labels.get(user_id, "未知") if user_id else "未知"
-    return spoken_line(name, content)
-
-
 def build_history(
     session,
     conversation_id: int,
@@ -167,12 +162,9 @@ def build_history(
         )
     ]
 
-    rows = list_messages(session, conversation_id)
-    labels, _ = _people(session, space_id, [row.user_id for row in rows])
-    for row in rows:
+    for row in list_messages(session, conversation_id):
         if row.role == "user":
-            name = labels.get(row.user_id, "未知") if row.user_id else "未知"
-            messages.append(HumanMessage(content=spoken_line(name, row.content)))
+            messages.append(HumanMessage(content=row.content))
         elif row.role == "assistant":
             messages.append(AIMessage(content=row.content))
 
@@ -239,7 +231,7 @@ def send_message(
     messages = build_history(
         session, conversation.id, space_id, content, place=place, user_id=user_id, now=now
     )
-    messages.append(HumanMessage(content=user_line(session, space_id=space_id, user_id=user_id, content=content)))
+    messages.append(HumanMessage(content=content))
     # 4. 跑一轮（可能是 1 次模型调用，也可能是「要工具 → 再问」）
     box = proposals_out if proposals_out is not None else []
 
@@ -356,7 +348,7 @@ def _run_turn(
                 )
 
             events = stream_tools(
-                [*history, HumanMessage(content=user_line(session, space_id=conversation.space_id, user_id=user_id, content=content))],
+                [*history, HumanMessage(content=content)],
                 model=model,
                 place=place,
                 propose=propose,

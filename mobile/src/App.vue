@@ -6,7 +6,7 @@ import { Geolocation } from "@capacitor/geolocation";
 import { api, getApiBase, setApiBase, streamChat } from "./api.js";
 import { currentCoords } from "./location.js";
 import { renderMarkdown } from "./markdown.js";
-import { isMine, senderLabel, shortDate, toolStatus } from "./labels.js";
+import { shortDate, toolStatus } from "./labels.js";
 import MemoryView from "./MemoryView.vue";
 import ProfileView from "./ProfileView.vue";
 import SpaceProfileView from "./SpaceProfileView.vue";
@@ -226,10 +226,6 @@ function toBubble(row) {
     userId: row.user_id ?? null,   // 旧数据没有发送者：留 null，界面不猜
     streaming: false,
   };
-}
-
-function whoOf(message) {
-  return senderLabel(message, me.value?.id, members.value);
 }
 
 /**
@@ -791,13 +787,9 @@ onMounted(async () => {
           class="bubble"
           :class="[
             message.role,
-            { mine: message.role === 'user' && isMine(message, me?.id),
-              theirs: message.role === 'user' && !isMine(message, me?.id) },
+            { mine: message.role === 'user' },
           ]"
         >
-          <span v-if="message.role === 'user' && !isMine(message, me?.id) && whoOf(message)" class="who">
-            {{ whoOf(message) }}
-          </span>
           <div
             v-if="message.role === 'assistant'"
             class="md"
@@ -811,10 +803,11 @@ onMounted(async () => {
 
       <div v-if="pendingProposals.length" class="proposals">
         <article v-for="item in pendingProposals" :key="item.id" class="proposal">
-          <p class="proposal-title">要记下这条吗？还没有写入。</p>
+          <p class="proposal-title">要不要记进共同记忆？</p>
           <p class="proposal-meta">{{ item.about }} · {{ item.category }}</p>
           <p class="proposal-content">{{ item.content }}</p>
-          <p class="hint">{{ item.note }}</p>
+          <p class="hint">记下之后另一半也能在记忆里看到。这个对话只有你能看见。</p>
+          <p v-if="item.note" class="hint">{{ item.note }}</p>
           <div class="proposal-actions">
             <button class="send" :disabled="busy" @click="acceptProposal(item)">记下</button>
             <button class="older" :disabled="busy" @click="dismissProposal(item)">不用</button>

@@ -7,11 +7,10 @@ from app.services.chat_service import send_message
 from tests.helpers import describe, make_stream
 
 
-def test_same_space_shares_history(session, demo):
-    """同一个空间里的另一个人，应该能看到对方说过的话。"""
+def test_same_space_keeps_chats_private(session, demo):
+    """同一个空间里的另一个人，看不到也续不上这段私人对话。"""
     factory = make_stream(["好的，我记住了。"])
 
-    # ① 小明先说一句
     send_message(
         session,
         user_id=demo["ming"],
@@ -20,7 +19,6 @@ def test_same_space_shares_history(session, demo):
         model=factory,
     )
 
-    # ② 小红接着问（换人了，但同一个空间）
     send_message(
         session,
         user_id=demo["hong"],
@@ -29,10 +27,9 @@ def test_same_space_shares_history(session, demo):
         model=factory,
     )
 
-    # ③ 看第二次调用「发给模型的消息」
     second_sent = describe(factory.calls[1])
 
-    assert "我女朋友最喜欢的动物是猫" in second_sent, "同空间应该能看到对方说过的话"
+    assert "我女朋友最喜欢的动物是猫" not in second_sent
 
 def test_other_space_never_sees_it(session, demo):
     """另一个情侣空间，绝对不能看到这个空间说过的话"""

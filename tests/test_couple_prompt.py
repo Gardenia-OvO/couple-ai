@@ -5,6 +5,8 @@
 
 import json
 import sqlite3
+
+import pytest
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
@@ -23,14 +25,17 @@ from app.services.chat_service import (
     send_message,
     stream_reply,
 )
+from app.services.errors import ProposalNotFound
 from app.services.memory_service import (
     accept_proposal,
     add_memory,
     dismiss_proposal,
     find_memory_match,
+    list_open_proposals,
     submit_proposal,
 )
 from app.services.space_service import create_conversation, leave_space
+from scripts.migrate_conversation_owner import migrate as migrate_owner
 from scripts.migrate_memory_subject import migrate
 from tests.helpers import ScriptedChat, make_stream, text, tool_round
 
@@ -82,7 +87,10 @@ def test_profiles_countdown_and_no_phone(session, demo):
     assert text_out.startswith(system_prompt)
     assert "默认不记录" in text_out
     assert PROFILE_SECTION_TITLE in text_out
-    assert "当前在跟「小明」说话。对方是「小红」。" in text_out
+    assert "你正在和「小明」单独说话" in text_out
+    assert "另一半看不到这个对话" in text_out
+    assert "小红（另一半）" in text_out
+    assert "当前说话人" not in text_out
     assert "摄影" in text_out
     assert "画画" in text_out
     assert "1998-05-20" in text_out
@@ -100,7 +108,7 @@ def test_profiles_countdown_and_no_phone(session, demo):
 def test_empty_profile_fields_are_omitted(session, demo):
     """演示数据的生日、爱好、纪念日都是空的。不能写成空行，也不能编一个。"""
     text_out = _prompt(session, demo)
-    facts = text_out.split(PROFILE_SECTION_TITLE, 1)[1].split("使用规则", 1)[0]
+    facts = text_out.split(PROFILE_SECTION_TITLE, 1)[1].split("内部规则", 1)[0]
     assert "小明" in facts
     assert "小红" in facts
     assert "生日" not in facts
@@ -149,27 +157,25 @@ def test_invalid_anniversary_is_not_invented(session, demo):
     assert "2027-" not in text_out
 
 
-def test_history_labels_alternating_speakers_and_skips_assistant(session, demo):
+def test_history_is_not_labeled_with_speaker_names(session, demo):
+    """对话是私聊，历史里不再标【名字】。助手的话也不标。"""
     conversation = create_conversation(session, user_id=demo["ming"], space_id=demo["space_a"])
     session.add(Message(conversation_id=conversation.id, role="user", content="今晚吃什么", user_id=demo["ming"]))
     session.add(Message(conversation_id=conversation.id, role="assistant", content="火锅可以吗"))
-    session.add(Message(conversation_id=conversation.id, role="user", content="我不吃香菜", user_id=demo["hong"]))
-    session.add(Message(conversation_id=conversation.id, role="user", content="以前没记下是谁", user_id=None))
     session.commit()
 
     history = build_history(
-        session, conversation.id, demo["space_a"], "然后呢", user_id=demo["hong"], now=NOW
+        session, conversation.id, demo["space_a"], "然后呢", user_id=demo["ming"], now=NOW
     )
     body = [(type(message).__name__, message.content) for message in history[1:]]
     assert body == [
-        ("HumanMessage", "【小明】今晚吃什么"),
+        ("HumanMessage", "今晚吃什么"),
         ("AIMessage", "火锅可以吗"),
-        ("HumanMessage", "【小红】我不吃香菜"),
-        ("HumanMessage", "【未知】以前没记下是谁"),
     ]
+    assert "【" not in history[0].content
 
 
-def test_current_turn_is_labeled_too(session, demo):
+def test_current_turn_is_not_labeled(session, demo):
     factory = make_stream(["好。"])
     send_message(
         session,
@@ -179,7 +185,7 @@ def test_current_turn_is_labeled_too(session, demo):
         model=factory,
         now=NOW,
     )
-    assert factory.calls[0][-1].content == "【小红】换我来说"
+    assert factory.calls[0][-1].content == "换我来说"
 
 
 def test_memory_subject_flips_with_the_speaker(session, demo):
@@ -318,7 +324,8 @@ def test_conflict_updates_the_old_memory_instead_of_inserting(session, demo):
         args={"content": "我现在吃香菜了", "subject": "self", "category": "饮食", "supersedes_id": old.id},
         sink=box,
     )
-    assert "不会另存一条" in note
+    assert "改成这条" in note
+    assert "还没写入" not in note
     assert box[0]["supersedes_id"] == old.id
     memory, action = accept_proposal(session, user_id=demo["hong"], proposal_id=box[0]["id"])
     assert action == "updated"
@@ -348,6 +355,22 @@ def test_exact_duplicate_is_not_proposed_again(session, demo):
     assert box == []
     assert "已经记下了" in note
     assert len(session.exec(select(MemoryProposal)).all()) == 0
+
+
+def test_partner_cannot_see_a_pending_proposal(session, demo):
+    box: list = []
+    submit_proposal(
+        session,
+        user_id=demo["ming"],
+        space_id=demo["space_a"],
+        conversation_id=None,
+        args={"content": "不吃香菜", "subject": "self", "category": "饮食"},
+        sink=box,
+    )
+    assert list_open_proposals(session, user_id=demo["hong"], space_id=demo["space_a"]) == []
+    assert len(list_open_proposals(session, user_id=demo["ming"], space_id=demo["space_a"])) == 1
+    with pytest.raises(ProposalNotFound):
+        accept_proposal(session, user_id=demo["hong"], proposal_id=box[0]["id"])
 
 
 def test_dismiss_does_not_create_a_memory(session, demo):
@@ -388,15 +411,54 @@ def test_stub_asks_before_claiming_it_saved():
         first,
         ToolMessage(content="已生成待确认的记忆", tool_call_id="stub-propose"),
     ])
-    assert "确认" in second.content
-    assert "已经记下" not in second.content
+    assert "记下" in second.content
+    assert "不再重复" not in second.content
+    assert "还没写入" not in second.content
+    assert "没有重算" not in second.content
 
+    caution = reply_to([
+        HumanMessage(content="【小明】记住：我不吃香菜"),
+        first,
+        ToolMessage(content="内部：待确认 #1。不要说已经记下了。", tool_call_id="stub-propose"),
+    ])
+    assert "不再重复" not in caution.content
+    assert "记下" in caution.content
+
+    system = (
+        "今天是 2026-12-10（星期四），按北京时间。\n"
+        "- 小红（你）：生日 2000-02-29，下一次是 2028-02-29（星期二），还有 446 天；爱好：画画\n"
+        "- 小明（另一半）：生日 1998-05-20，下一次是 2027-05-20（星期四），还有 161 天；爱好：摄影\n"
+        "- 空间纪念日：2024-02-14。到今天相差 1030 天（同一天为 0）。下一次是 2027-02-14（星期日），还有 66 天。\n"
+        "内部规则：不要把这些念出来。"
+    )
     countdown = reply_to([
-        SystemMessage(content="今天是 2026-12-10（星期四），按北京时间。\n- 小明（当前说话人）：生日 1998-05-20，下一次是 2027-05-20（星期四），还有 161 天"),
+        SystemMessage(content=system),
         HumanMessage(content="【小红】他生日还有多久"),
     ])
     assert "161" in countdown.content
-    assert "没有重算" in countdown.content
+    assert "小明" in countdown.content
+    assert "446" not in countdown.content
+    assert "66" not in countdown.content
+    assert "没有重算" not in countdown.content
+    assert "内部规则" not in countdown.content
+    assert "\n- " not in countdown.content
+
+    anniversary = reply_to([
+        SystemMessage(content=system),
+        HumanMessage(content="【小明】纪念日还有多久"),
+    ])
+    assert "66" in anniversary.content
+    assert "161" not in anniversary.content
+    assert "没有重算" not in anniversary.content
+
+    outing = reply_to([
+        SystemMessage(content=system),
+        HumanMessage(content="【小明】周末想约会去哪"),
+    ])
+    assert "摄影" in outing.content
+    assert "画画" in outing.content
+    assert "不编造" not in outing.content
+    assert "没有重算" not in outing.content
 
 
 def test_migrate_keeps_old_rows_and_is_repeatable(tmp_path):
@@ -434,6 +496,57 @@ def test_migrate_keeps_old_rows_and_is_repeatable(tmp_path):
     assert "memory_proposals" in tables
 
 
+def test_migrate_conversation_owner_uses_the_first_user_message(tmp_path):
+    path = tmp_path / "old-chats.db"
+    conn = sqlite3.connect(path)
+    conn.execute(
+        """
+        CREATE TABLE conversations (
+            id INTEGER PRIMARY KEY,
+            space_id INTEGER,
+            title TEXT,
+            created_by INTEGER
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE messages (
+            id INTEGER PRIMARY KEY,
+            conversation_id INTEGER,
+            role TEXT,
+            content TEXT,
+            user_id INTEGER
+        )
+        """
+    )
+    conn.execute("INSERT INTO conversations (id, title, created_by) VALUES (1, '能判断', NULL)")
+    conn.execute("INSERT INTO conversations (id, title, created_by) VALUES (2, '判断不了', NULL)")
+    conn.execute(
+        "INSERT INTO messages (conversation_id, role, content, user_id) VALUES (1, 'user', '第一句', 7)"
+    )
+    conn.execute(
+        "INSERT INTO messages (conversation_id, role, content, user_id) VALUES (1, 'user', '后来的', 8)"
+    )
+    conn.execute(
+        "INSERT INTO messages (conversation_id, role, content, user_id) VALUES (2, 'assistant', '没人', NULL)"
+    )
+    conn.commit()
+    conn.close()
+
+    engine = create_engine(f"sqlite:///{path}")
+    notes = migrate_owner(engine)
+    assert any("已补归属 1" in note for note in notes)
+    assert any("仍无法判断 1" in note for note in notes)
+    migrate_owner(engine)
+
+    conn = sqlite3.connect(path)
+    rows = dict(conn.execute("SELECT id, created_by FROM conversations"))
+    conn.close()
+    assert rows[1] == 7
+    assert rows[2] is None
+
+
 def test_last_member_can_leave_when_a_proposal_exists(session, demo):
     box: list = []
     submit_proposal(
@@ -464,5 +577,5 @@ def test_solo_space_does_not_invent_a_partner(session):
     text_out = build_system_prompt(
         session, space_id=space.id, query="在吗", user_id=solo.id, now=NOW
     )
-    assert "对方还没有加入这个空间" in text_out
-    assert "对方是" not in text_out
+    assert "另一半还没有加入这个空间" in text_out
+    assert "当前说话人" not in text_out

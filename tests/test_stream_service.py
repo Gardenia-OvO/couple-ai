@@ -176,6 +176,6 @@ def test_streaming_keeps_history_for_the_next_turn(session, demo):
 
     _, next_history = turn(session, demo, content="她最喜欢什么动物？")
     assert [(type(m).__name__, m.content) for m in next_history[1:]] == [
-        ("HumanMessage", "【小明】我女朋友最喜欢的动物是猫。"),
+        ("HumanMessage", "我女朋友最喜欢的动物是猫。"),
         ("AIMessage", "好的，记住了。"),
     ]

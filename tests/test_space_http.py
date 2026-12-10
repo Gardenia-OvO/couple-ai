@@ -101,12 +101,18 @@ def test_space_conversations_sorted_and_isolated(client, demo, session):
     )
     newer = Conversation(
         space_id=demo["space_a"],
-        created_by=demo["hong"],
+        created_by=demo["ming"],
         title="刚刚聊的",
         updated_at=utcnow(),
     )
+    partner = Conversation(
+        space_id=demo["space_a"],
+        created_by=demo["hong"],
+        title="小红的私聊",
+        updated_at=utcnow(),
+    )
     other = Conversation(space_id=demo["space_b"], created_by=demo["gang"], title="别人家的")
-    session.add_all([older, newer, other])
+    session.add_all([older, newer, partner, other])
     session.commit()
 
     # 列表只显示「有话的会话」：排序测试也得先把两边都聊上一句
@@ -114,6 +120,7 @@ def test_space_conversations_sorted_and_isolated(client, demo, session):
         [
             Message(conversation_id=older.id, role="user", content="昨天的"),
             Message(conversation_id=newer.id, role="user", content="刚刚的"),
+            Message(conversation_id=partner.id, role="user", content="小红自己的"),
         ]
     )
     session.commit()
@@ -122,6 +129,7 @@ def test_space_conversations_sorted_and_isolated(client, demo, session):
 
     assert r.status_code == 200
     assert [conversation["title"] for conversation in r.json()] == ["刚刚聊的", "昨天聊的"]
+    assert "小红的私聊" not in r.text
 
 
 # ── POST /api/spaces ──────────────────────────────────────────

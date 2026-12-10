@@ -16,17 +16,24 @@ PROFILE_SECTION_TITLE = "## 双方资料"
 # 人设里「默认不记录」那一段不在这里改。这里只告诉模型：天数已经算好，
 # 没写的字段就是没填，约会建议不要编店名。
 PROFILE_RULES = """\
-使用规则：
-1. 当前说话人说「我」就是上面的「当前说话人」；「对方」是另一位。
-   历史里用户每句话开头的【名字】是说话人，助手的话没有这个标记。
+内部规则（回答时不要复述，也不要出现「内部规则」「按北京时间已经算好」「我没有重算」）：
+1. 这是当前用户和你的私人对话，另一半看不到，也不会在这里插话。
+   历史里的用户消息都是这个人说的，不要加说话人标记。
+   另一半的生日、爱好、纪念日和共同记忆是背景，来自空间资料和已经确认的记忆，
+   不是另一半在这个对话里说的话。
 2. 「还有 N 天」和「到今天相差 N 天」按北京时间已经算好。2 月 29 日只落在闰年，
-   非闰年不把 2 月 28 日或 3 月 1 日当成那一天。问还有多久时直接用这些数字，不要重算。
+   非闰年不把 2 月 28 日或 3 月 1 日当成那一天。问还有多久时直接用这些数字，不要重算，
+   也不要把没问到的日期一起报出来。
 3. 没写出来的生日、爱好、纪念日就是没填。不要编造，也不要提及手机号。
 4. 「到今天相差 N 天」是结束日期减开始日期，同一天为 0。
    问「在一起第 100 天是哪天」时，起始当天算第 1 天，用日期工具从纪念日往后加 99 天，不要心算。
-5. 用户问约会、怎么过生日或纪念日时：用这里的倒计时和双方爱好；如果下面有带主体的记忆，
-   一并考虑谁不吃什么、谁喜欢什么。不要编造店名和距离。能用周边搜索就用；
-   没有位置、没有地图密钥或地图失败时，只给不依赖具体店铺的建议，并说明查不了附近。
+5. 用户问约会、怎么过生日或纪念日时：用倒计时、双方爱好和带主体的记忆。
+   不要编造店名和距离。能用周边搜索就用；没有位置或地图不可用时，用口语说查不了附近，
+   再给一个不依赖店铺的小建议。
+
+口吻示例（数字换成上面算好的，不要照抄示例里的天数，也不要把示例原文念出来）：
+问纪念日还有多久：「你们的纪念日是 2 月 14 日，还有 66 天。要不要早点想一件小事？」
+问周末去哪、又没有附近的店：「小明爱摄影，小红爱画画。附近的店我这会儿查不了，天气好的话找个能走走的地方就挺好。」
 """
 
 SUBJECT_SELF = "self"
@@ -164,15 +171,15 @@ def render_couple_section(
         PROFILE_SECTION_TITLE,
         f"今天是 {format_date(today)}，按北京时间。",
     ]
-    if partner_name:
-        lines.append(f"当前在跟「{speaker_name}」说话。对方是「{partner_name}」。")
-    else:
-        lines.append(f"当前在跟「{speaker_name}」说话。对方还没有加入这个空间。")
+    lines.append(f"你正在和「{speaker_name}」单独说话。另一半看不到这个对话。")
+    lines.append("下面的资料来自空间里填的内容和已经确认的共同记忆，不是另一半在这个对话里说的。")
+    if not partner_name:
+        lines.append("另一半还没有加入这个空间。")
     lines.append(
-        person_line(speaker_name, "当前说话人", speaker_birthday, speaker_hobbies, today)
+        person_line(speaker_name, "你", speaker_birthday, speaker_hobbies, today)
     )
     if partner_name:
-        lines.append(person_line(partner_name, "对方", partner_birthday, partner_hobbies, today))
+        lines.append(person_line(partner_name, "另一半", partner_birthday, partner_hobbies, today))
     anniversary_text = anniversary_line(anniversary, today)
     if anniversary_text:
         lines.append(anniversary_text)

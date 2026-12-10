@@ -249,3 +249,24 @@ def test_second_message_does_not_change_the_title(client, demo, monkeypatch):
     post_chat(client, demo, "ming", "第二句", conversation_id=created["id"])
 
     assert conversations(client, demo).json()[0]["title"] == "第一句"
+
+
+def test_partner_cannot_see_or_continue_a_private_chat(client, demo, monkeypatch):
+    """小明的对话对小红按不存在处理：列表里没有，点名读写都是 404。"""
+    use_fake_model(monkeypatch)
+    created = new_conversation(client, demo, who="ming", title="只给小明").json()
+    post_chat(client, demo, "ming", "这句只有我能看见", conversation_id=created["id"])
+
+    listed = conversations(client, demo, who="hong").json()
+    assert [item["title"] for item in listed] == []
+
+    hidden = client.get(
+        f"/api/conversations/{created['id']}/messages",
+        headers=headers_for(demo, "hong"),
+    )
+    assert hidden.status_code == 404
+
+    continued = post_chat(
+        client, demo, "hong", "我想接着说", conversation_id=created["id"]
+    )
+    assert continued.status_code == 404

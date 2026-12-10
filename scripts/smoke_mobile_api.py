@@ -144,28 +144,27 @@ def main() -> int:
     titles = [one["title"] for one in call(
         "GET", f"/api/spaces/{space['id']}/conversations", token=token_b
     ).json()]
-    check("旅行计划" in titles, "说过第一句之后，会话对另一个人可见")
+    check("旅行计划" not in titles, "说过第一句之后，会话仍然只有本人能看见")
+
+    hidden = call(
+        "GET", f"/api/conversations/{travel['id']}/messages?limit=50", token=token_b
+    )
+    check(hidden.status_code == 404, "另一半打开这段对话得到 404")
 
     page = call(
-        "GET", f"/api/conversations/{travel['id']}/messages?limit=50", token=token_b
+        "GET", f"/api/conversations/{travel['id']}/messages?limit=50", token=token_a
     ).json()
     check(len(page["items"]) == 2, "一问一答两条都落库")
     check(page["items"][0]["user_id"] == me_a["id"], "用户那条记下了发送者（A）")
     check(page["items"][1]["user_id"] is None, "AI 那条没有发送者")
 
-    # B 接着同一个会话说：后端不能把它写成 A
     r = call(
         "POST",
         f"/api/spaces/{space['id']}/chat",
         token=token_b,
         json={"content": "那今晚别点香菜", "conversation_id": travel["id"]},
     )
-    check(r.status_code == 200, "B 在同一个会话里接着说")
-    page = call(
-        "GET", f"/api/conversations/{travel['id']}/messages?limit=50", token=token_a
-    ).json()
-    senders = [item["user_id"] for item in page["items"] if item["role"] == "user"]
-    check(senders == [me_a["id"], me_b["id"]], "两条用户消息各归各（A、B 分得开）")
+    check(r.status_code == 404, "另一半不能接着这段私聊说")
 
     # ── 新会话不串台 ─────────────────────────────────────────
     daily = call(

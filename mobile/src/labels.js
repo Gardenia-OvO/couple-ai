@@ -17,17 +17,14 @@ export function nameOf(userId, meId, members = []) {
 }
 
 /**
- * 消息左上角那个小标签。
+ * 对话气泡上不再标名字。
  *
- * 规则：
- *   · AI 的消息      → 不标（不是人说的）
- *   · 自己说的       → 「我」
- *   · 对方说的       → 对方的 username
- *   · 旧消息（没有 user_id）→ 不标，不猜——回填一个猜测的名字比留白更误导
+ * 对话是这个人和助手的私聊，另一半不在里面。左右气泡已经分得清
+ * 「我」和助手，再写一个名字会让人以为对方也在看这段对话。
+ * 记忆页「谁记的」仍用 nameOf，那是共同记忆，不是对话。
  */
-export function senderLabel(message, meId, members = []) {
-  if (!message || message.role !== "user" || message.userId == null) return "";
-  return nameOf(message.userId, meId, members);
+export function senderLabel() {
+  return "";
 }
 
 /** 这条消息是不是「我说的」。决定气泡靠左还是靠右。 */

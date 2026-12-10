@@ -370,8 +370,8 @@ def _proposal_note(session, proposal: MemoryProposal) -> str:
     if proposal.supersedes_id:
         old = session.get(Memory, proposal.supersedes_id)
         if old is not None:
-            return f"已有一条「{old.content}」。确认后会改成这条，不会另存一条。"
-    return "还没写入。确认后才会记下。"
+            return f"原来记的是「{old.content}」，确认后改成这条。"
+    return ""
 
 
 def proposal_payload(session, proposal: MemoryProposal, *, viewer_id: int) -> dict:
@@ -444,10 +444,12 @@ def submit_proposal(session, *, user_id: int, space_id: int, conversation_id: in
     session.refresh(proposal)
     payload = proposal_payload(session, proposal, viewer_id=user_id)
     sink.append(payload)
-    return (
-        f"已生成待确认的记忆 #{proposal.id}（{payload['about']}，{category}）：{content}。"
-        f"{payload['note']}你必须请用户确认，不能说已经记下了。"
-    )
+    extra = ""
+    if payload["note"]:
+        extra = payload["note"] + "用一句话说你会改原来那条，不要说已经记下了。"
+    else:
+        extra = "用一句口语问要不要记下。不要复述「还没写入」或「确认后才会记下」，也不要说已经记下了。"
+    return f"内部：待确认 #{proposal.id}，内容是「{content}」。界面上已有确认卡片。{extra}"
 
 
 def list_open_proposals(session, *, user_id: int, space_id: int) -> list[MemoryProposal]:
@@ -455,7 +457,11 @@ def list_open_proposals(session, *, user_id: int, space_id: int) -> list[MemoryP
     return list(
         session.exec(
             select(MemoryProposal)
-            .where(MemoryProposal.space_id == space_id, MemoryProposal.status == "pending")
+            .where(
+                MemoryProposal.space_id == space_id,
+                MemoryProposal.status == "pending",
+                MemoryProposal.proposed_by == user_id,
+            )
             .order_by(MemoryProposal.id)
         ).all()
     )
@@ -464,7 +470,7 @@ def list_open_proposals(session, *, user_id: int, space_id: int) -> list[MemoryP
 def accept_proposal(session, *, user_id: int, proposal_id: int) -> tuple[Memory, str]:
     """用户确认之后才写入。重复确认不会再插一行。"""
     proposal = session.get(MemoryProposal, proposal_id)
-    if proposal is None:
+    if proposal is None or proposal.proposed_by != user_id:
         raise ProposalNotFound(f"提议 {proposal_id} 不存在")
     require_membership(session, user_id=user_id, space_id=proposal.space_id)
     if proposal.status == "accepted" and proposal.memory_id:
@@ -526,7 +532,7 @@ def accept_proposal(session, *, user_id: int, proposal_id: int) -> tuple[Memory,
 
 def dismiss_proposal(session, *, user_id: int, proposal_id: int) -> None:
     proposal = session.get(MemoryProposal, proposal_id)
-    if proposal is None:
+    if proposal is None or proposal.proposed_by != user_id:
         raise ProposalNotFound(f"提议 {proposal_id} 不存在")
     require_membership(session, user_id=user_id, space_id=proposal.space_id)
     if proposal.status != "pending":
