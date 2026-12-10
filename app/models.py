@@ -50,6 +50,9 @@ class User(SQLModel, table=True):
     avatar: str = Field(default="", sa_type=BLOB_TEXT)
     birthday: str = Field(default="")          # YYYY-MM-DD，空串表示没填
     hobbies: str = Field(default="", sa_type=CONTENT)  # 自由文本，空串表示没填
+    # 可选。空串表示没填。只接受 female / male，不凭名字猜。
+    # 助手对另一半说「她 / 他」时用它；没填就用名字。
+    gender: str = Field(default="")
     # 所在城市或区域。手机定位被拒绝时，周边搜索用它兜底。
     # 不进花名册：位置比爱好敏感，不因为同处一个空间就互相可见。
     area: str = Field(default="")

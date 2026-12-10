@@ -21,19 +21,22 @@ PROFILE_RULES = """\
    历史里的用户消息都是这个人说的，不要加说话人标记。
    另一半的生日、爱好、纪念日和共同记忆是背景，来自空间资料和已经确认的记忆，
    不是另一半在这个对话里说的话。
-2. 「还有 N 天」和「到今天相差 N 天」按北京时间已经算好。2 月 29 日只落在闰年，
+2. 对正在聊天的人说「你」，不要叫这个人的名字。
+   另一半：这一节写了「她」或「他」就用那个字；写了「用名字」就用名字。
+   不要凭名字猜性别。
+3. 「还有 N 天」和「到今天相差 N 天」按北京时间已经算好。2 月 29 日只落在闰年，
    非闰年不把 2 月 28 日或 3 月 1 日当成那一天。问还有多久时直接用这些数字，不要重算，
    也不要把没问到的日期一起报出来。
-3. 没写出来的生日、爱好、纪念日就是没填。不要编造，也不要提及手机号。
-4. 「到今天相差 N 天」是结束日期减开始日期，同一天为 0。
+4. 没写出来的生日、爱好、纪念日就是没填。不要编造，也不要提及手机号。
+5. 「到今天相差 N 天」是结束日期减开始日期，同一天为 0。
    问「在一起第 100 天是哪天」时，起始当天算第 1 天，用日期工具从纪念日往后加 99 天，不要心算。
-5. 用户问约会、怎么过生日或纪念日时：用倒计时、双方爱好和带主体的记忆。
+6. 用户问约会、怎么过生日或纪念日时：用倒计时、双方爱好和带主体的记忆。
    不要编造店名和距离。能用周边搜索就用；没有位置或地图不可用时，用口语说查不了附近，
    再给一个不依赖店铺的小建议。
 
-口吻示例（数字换成上面算好的，不要照抄示例里的天数，也不要把示例原文念出来）：
+口吻示例（数字和「她 / 他」换成上面写明的，不要照抄示例原文）：
 问纪念日还有多久：「你们的纪念日是 2 月 14 日，还有 66 天。要不要早点想一件小事？」
-问周末去哪、又没有附近的店：「小明爱摄影，小红爱画画。附近的店我这会儿查不了，天气好的话找个能走走的地方就挺好。」
+问周末去哪、另一半资料里是女性、又没有附近的店：「你喜欢摄影，她喜欢画画。附近的店我这会儿查不了，天气好的话找个能走走的地方就挺好。」
 """
 
 SUBJECT_SELF = "self"
@@ -123,6 +126,15 @@ def countdown_phrase(stored: str, today: date) -> str | None:
     return f"{parsed.isoformat()}，下一次是 {format_date(nxt)}，还有 {days} 天"
 
 
+def partner_role(name: str, gender: str) -> str:
+    """另一半在提示词里的称呼说明。性别没填就用名字，不猜。"""
+    if gender == "female":
+        return f"另一半，用「她」称呼，不要叫「{name}」"
+    if gender == "male":
+        return f"另一半，用「他」称呼，不要叫「{name}」"
+    return f"另一半，性别未填，用名字「{name}」称呼，不要猜她或他"
+
+
 def person_line(name: str, role: str, birthday: str, hobbies: str, today: date) -> str:
     bits: list[str] = []
     birthday_text = countdown_phrase(birthday, today)
@@ -164,6 +176,7 @@ def render_couple_section(
     speaker_hobbies: str = "",
     partner_birthday: str = "",
     partner_hobbies: str = "",
+    partner_gender: str = "",
     anniversary: str = "",
     today: date,
 ) -> str:
@@ -176,10 +189,24 @@ def render_couple_section(
     if not partner_name:
         lines.append("另一半还没有加入这个空间。")
     lines.append(
-        person_line(speaker_name, "你", speaker_birthday, speaker_hobbies, today)
+        person_line(
+            speaker_name,
+            "正在聊天的人，用「你」称呼，不要叫名字",
+            speaker_birthday,
+            speaker_hobbies,
+            today,
+        )
     )
     if partner_name:
-        lines.append(person_line(partner_name, "另一半", partner_birthday, partner_hobbies, today))
+        lines.append(
+            person_line(
+                partner_name,
+                partner_role(partner_name, partner_gender),
+                partner_birthday,
+                partner_hobbies,
+                today,
+            )
+        )
     anniversary_text = anniversary_line(anniversary, today)
     if anniversary_text:
         lines.append(anniversary_text)

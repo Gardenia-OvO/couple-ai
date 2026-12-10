@@ -53,6 +53,23 @@ def _validate_area(value: str) -> str:
     return text
 
 
+_GENDERS = {
+    "": "",
+    "female": "female",
+    "male": "male",
+    "女": "female",
+    "男": "male",
+}
+
+
+def _validate_gender(value: str) -> str:
+    """空串表示没填。不接受别的写法，免得有人填一个名字就被当成性别。"""
+    text = (value or "").strip()
+    if text not in _GENDERS:
+        raise InvalidProfile("性别可以留空，或填女 / 男")
+    return _GENDERS[text]
+
+
 def _validate_birthday(value: str) -> str:
     value = value.strip()
     if not value:
@@ -130,6 +147,9 @@ def update_profile(session, *, user_id: int, changes: dict) -> User:
         if len(hobbies) > HOBBIES_MAX:
             raise InvalidProfile(f"爱好最多 {HOBBIES_MAX} 个字符")
         user.hobbies = hobbies
+
+    if "gender" in changes:
+        user.gender = _validate_gender(changes["gender"] or "")
 
     if "area" in changes:
         user.area = _validate_area(changes["area"] or "")

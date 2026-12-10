@@ -36,6 +36,7 @@ from app.services.memory_service import (
 )
 from app.services.space_service import create_conversation, leave_space
 from scripts.migrate_conversation_owner import migrate as migrate_owner
+from scripts.migrate_gender import migrate as migrate_gender
 from scripts.migrate_memory_subject import migrate
 from tests.helpers import ScriptedChat, make_stream, text, tool_round
 
@@ -89,7 +90,9 @@ def test_profiles_countdown_and_no_phone(session, demo):
     assert PROFILE_SECTION_TITLE in text_out
     assert "你正在和「小明」单独说话" in text_out
     assert "另一半看不到这个对话" in text_out
-    assert "小红（另一半）" in text_out
+    assert "小红（另一半，" in text_out
+    assert "用名字「小红」" in text_out
+    assert "不要猜她或他" in text_out
     assert "当前说话人" not in text_out
     assert "摄影" in text_out
     assert "画画" in text_out
@@ -103,6 +106,16 @@ def test_profiles_countdown_and_no_phone(session, demo):
     assert "13800138000" not in text_out
     assert "西湖秘境" not in text_out
     assert "SECRETAVATAR" not in text_out
+
+
+def test_known_gender_is_a_pronoun_unknown_gender_is_the_name(session, demo):
+    hong = session.get(User, demo["hong"])
+    hong.gender = "female"
+    session.add(hong)
+    session.commit()
+    text_out = _prompt(session, demo)
+    assert "用「她」称呼" in text_out
+    assert "用名字「小红」" not in text_out
 
 
 def test_empty_profile_fields_are_omitted(session, demo):
@@ -327,7 +340,7 @@ def test_conflict_updates_the_old_memory_instead_of_inserting(session, demo):
     assert "改成这条" in note
     assert "还没写入" not in note
     assert box[0]["supersedes_id"] == old.id
-    memory, action = accept_proposal(session, user_id=demo["hong"], proposal_id=box[0]["id"])
+    memory, action = accept_proposal(session, user_id=demo["ming"], proposal_id=box[0]["id"])
     assert action == "updated"
     assert memory.id == old.id
     assert memory.content == "我现在吃香菜了"
@@ -427,7 +440,7 @@ def test_stub_asks_before_claiming_it_saved():
     system = (
         "今天是 2026-12-10（星期四），按北京时间。\n"
         "- 小红（你）：生日 2000-02-29，下一次是 2028-02-29（星期二），还有 446 天；爱好：画画\n"
-        "- 小明（另一半）：生日 1998-05-20，下一次是 2027-05-20（星期四），还有 161 天；爱好：摄影\n"
+        "- 小明（另一半，用「他」称呼，不要叫「小明」）：生日 1998-05-20，下一次是 2027-05-20（星期四），还有 161 天；爱好：摄影\n"
         "- 空间纪念日：2024-02-14。到今天相差 1030 天（同一天为 0）。下一次是 2027-02-14（星期日），还有 66 天。\n"
         "内部规则：不要把这些念出来。"
     )
@@ -436,7 +449,8 @@ def test_stub_asks_before_claiming_it_saved():
         HumanMessage(content="【小红】他生日还有多久"),
     ])
     assert "161" in countdown.content
-    assert "小明" in countdown.content
+    assert "他的生日" in countdown.content
+    assert "小明的生日" not in countdown.content
     assert "446" not in countdown.content
     assert "66" not in countdown.content
     assert "没有重算" not in countdown.content
@@ -455,10 +469,25 @@ def test_stub_asks_before_claiming_it_saved():
         SystemMessage(content=system),
         HumanMessage(content="【小明】周末想约会去哪"),
     ])
-    assert "摄影" in outing.content
-    assert "画画" in outing.content
+    assert "你喜欢画画" in outing.content
+    assert "他喜欢摄影" in outing.content
+    assert "小红喜欢" not in outing.content
+    assert "小明喜欢" not in outing.content
     assert "不编造" not in outing.content
     assert "没有重算" not in outing.content
+
+    spicy = reply_to([HumanMessage(content="我不太能吃辣")])
+    assert spicy.tool_calls[0]["name"] == "propose_memory"
+    assert spicy.tool_calls[0]["args"]["subject"] == "self"
+    assert spicy.tool_calls[0]["args"]["category"] == "饮食"
+    assert "记住" not in "我不太能吃辣"
+
+    clay = reply_to([HumanMessage(content="她最近迷上了陶艺")])
+    assert clay.tool_calls[0]["args"]["subject"] == "partner"
+    assert clay.tool_calls[0]["args"]["category"] == "喜好"
+
+    tired = reply_to([HumanMessage(content="今晚有点累，不想出门")])
+    assert not tired.tool_calls
 
 
 def test_migrate_keeps_old_rows_and_is_repeatable(tmp_path):
@@ -545,6 +574,26 @@ def test_migrate_conversation_owner_uses_the_first_user_message(tmp_path):
     conn.close()
     assert rows[1] == 7
     assert rows[2] is None
+
+
+def test_migrate_gender_adds_an_empty_column_and_is_repeatable(tmp_path):
+    path = tmp_path / "old-users.db"
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT)")
+    conn.execute("INSERT INTO users (username) VALUES ('小红')")
+    conn.commit()
+    conn.close()
+
+    engine = create_engine(f"sqlite:///{path}")
+    first = migrate_gender(engine)
+    assert any("gender 已加" in note for note in first)
+    second = migrate_gender(engine)
+    assert any("gender 已在" in note for note in second)
+
+    conn = sqlite3.connect(path)
+    row = conn.execute("SELECT username, gender FROM users").fetchone()
+    conn.close()
+    assert row == ("小红", "")
 
 
 def test_last_member_can_leave_when_a_proposal_exists(session, demo):

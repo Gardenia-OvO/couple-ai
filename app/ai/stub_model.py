@@ -39,13 +39,27 @@ def _subject_of(text: str) -> str:
 
 
 def _category_of(text: str) -> str:
-    if any(word in text for word in ("吃", "喝", "口味", "香菜")):
+    if any(word in text for word in ("吃", "喝", "口味", "香菜", "辣", "忌口", "过敏")):
         return "饮食"
     if any(word in text for word in ("生日", "纪念日", "周年")):
         return "纪念日"
-    if any(word in text for word in ("喜欢", "爱好")):
+    if any(word in text for word in ("喜欢", "爱好", "迷上")):
         return "喜好"
     return "其他"
+
+
+def _should_propose(text: str) -> bool:
+    """稳定的喜好、忌口、习惯、约定才提议。问句、情绪和临时安排不提议。"""
+    if any(word in text for word in ("记住", "记下", "帮我记")):
+        return True
+    if any(word in text for word in ("？", "?", "吗", "什么", "哪", "怎么", "为什么", "还有多久", "还有几天")):
+        return False
+    if any(word in text for word in ("今晚", "明天", "下周", "这周末", "周末想", "好累", "不开心", "有点烦", "哈哈", "在吗")):
+        return False
+    return any(
+        word in text
+        for word in ("不吃", "不能吃", "不太能吃", "吃不了", "忌口", "过敏", "喜欢", "迷上", "习惯", "约定", "说好")
+    )
 
 
 def _memory_text(text: str) -> str:
@@ -61,9 +75,9 @@ def _profile_lines(system: str) -> tuple[str, str, str]:
     speaker = partner = anniversary = ""
     for raw in system.splitlines():
         line = raw.strip()
-        if line.startswith("- ") and "（你）" in line:
+        if line.startswith("- ") and ("（你）" in line or "用「你」" in line):
             speaker = line
-        elif line.startswith("- ") and "（另一半）" in line:
+        elif line.startswith("- ") and "（另一半" in line:
             partner = line
         elif line.startswith("- 空间纪念日"):
             anniversary = line
@@ -119,15 +133,25 @@ def _say_anniversary(line: str) -> str:
     return sentence
 
 
-def _say_birthday(line: str, fallback: str) -> str:
-    name = _who(line) or fallback
+def _address(line: str, *, is_self: bool) -> str:
+    """本人说「你」。另一半用资料里写明的她/他；没写就用名字，不猜。"""
+    if is_self:
+        return "你"
+    matched = re.search(r"用「(她|他)」", line or "")
+    if matched:
+        return matched.group(1)
+    return _who(line) or "另一半"
+
+
+def _say_birthday(line: str, *, is_self: bool) -> str:
+    who = _address(line, is_self=is_self)
     if not line or "生日" not in line:
-        return f"{name}的生日还没写在资料里。"
+        return f"{who}的生日还没写在资料里。"
     if "今天就是" in line:
-        return f"今天是{name}的生日。要不要问一句想怎么过？"
+        return f"今天是{who}的生日。要不要问一句想怎么过？"
     when = _month_day(line)
     days = _days(line)
-    sentence = f"{name}的生日是 {when}"
+    sentence = f"{who}的生日是 {when}"
     if days:
         sentence += f"，还有 {days} 天"
     sentence += "。"
@@ -141,7 +165,7 @@ def _say_when(text: str, system: str) -> str:
         return _say_anniversary(anniversary)
     if "生日" in text or about_partner:
         line = partner if about_partner else speaker
-        return _say_birthday(line, "对方" if about_partner else "你")
+        return _say_birthday(line, is_self=not about_partner)
     if anniversary:
         return _say_anniversary(anniversary)
     return "你们还没把生日或纪念日写在资料里。"
@@ -151,9 +175,9 @@ def _say_outing(system: str) -> str:
     speaker, partner, _ = _profile_lines(system)
     bits = []
     if speaker and _hobby(speaker):
-        bits.append(f"{_who(speaker)}喜欢{_hobby(speaker)}")
+        bits.append(f"你喜欢{_hobby(speaker)}")
     if partner and _hobby(partner):
-        bits.append(f"{_who(partner)}喜欢{_hobby(partner)}")
+        bits.append(f"{_address(partner, is_self=False)}喜欢{_hobby(partner)}")
     if bits:
         likes = "，".join(bits)
         return f"附近的店我这会儿查不了。{likes}。天气好的话，找个能慢慢走的地方就挺好，不必先订位子。"
@@ -166,10 +190,10 @@ def reply_to(messages) -> AIMessage:
         # 工具说明里会写「不要说已经记下了」，不能靠这五个字判断是不是重复。
         if "这条已经记下了" in tool_text:
             return AIMessage(content="这件事先前就记过了，我不再重复记。")
-        return AIMessage(content="行，我先不写进去。你点一下「记下」，我就放进你们的共同记忆。")
+        return AIMessage(content="这个我帮你记下来吧？点一下「记下」，就放进你们的共同记忆。")
 
     text = _last_human(messages)
-    if any(word in text for word in ("记住", "记下", "帮我记")):
+    if _should_propose(text):
         return AIMessage(
             content="",
             tool_calls=[

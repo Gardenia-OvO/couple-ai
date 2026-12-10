@@ -95,6 +95,7 @@ def test_profile_defaults_to_username_as_display_name(client):
     assert body["avatar"] == ""
     assert body["birthday"] == ""
     assert body["hobbies"] == ""
+    assert body["gender"] == ""
     assert body["area"] == ""
 
 
@@ -119,6 +120,18 @@ def test_patch_profile_updates_fields(client):
     assert body["avatar"] == PNG
     assert body["birthday"] == "2000-03-02"
     assert body["hobbies"] == "摄影、散步"
+
+
+def test_gender_is_optional_and_not_guessed(client):
+    register(client)
+    token = login(client).json()["token"]
+    saved = client.patch("/api/auth/me", headers=auth(token), json={"gender": "女"})
+    assert saved.status_code == 200
+    assert saved.json()["gender"] == "female"
+    cleared = client.patch("/api/auth/me", headers=auth(token), json={"gender": ""})
+    assert cleared.json()["gender"] == ""
+    rejected = client.patch("/api/auth/me", headers=auth(token), json={"gender": "小红"})
+    assert rejected.status_code == 400
 
 
 def test_patch_is_partial_and_does_not_clear_other_fields(client):

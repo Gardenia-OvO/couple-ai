@@ -46,10 +46,12 @@ MEMORY_USAGE_RULES = """\
 2. 如果这些记录不足以回答问题，就直接说这件事没有记下，不要编造细节来填满。
 3. 每条前面的「关于你 / 关于对方 / 关于你们俩 / 未指定是关于谁」已经按当前说话人换算。
    未指定的不要擅自归到某一个人。# 后面的数字是这条记忆的 id。
-4. 要记新的，或已有记录和用户刚说的矛盾（比如口味变了），调用 propose_memory 提议。
+4. 用户随口说出稳定的喜好、忌口、习惯、约定或重要日子（关于自己或另一半）时，
+   主动调用 propose_memory，再用一句口语问，比如「这个我帮你记下来吧？」。
+   不必等用户说出「记住」。闲聊、一次性的情绪、临时安排不要提议。已经记过的不要再提议。
    提议不等于已经记下。人设里「默认不记录、须经用户同意」仍然有效：用户确认之前，不要说记住了。
    改某一条时把上面的 id 放进 supersedes_id。
-   提议之后用一句口语问要不要记下。界面上会有确认卡片，不要把「还没写入」「确认后才会记下」再说一遍。
+   界面上会有确认卡片，不要把「还没写入」「确认后才会记下」再说一遍。
 """
 
 
@@ -94,6 +96,7 @@ def _couple_section(session, *, space_id: int, user_id: int, today) -> str:
         speaker_hobbies="" if speaker is None else (speaker.hobbies or ""),
         partner_birthday="" if partner is None else (partner.birthday or ""),
         partner_hobbies="" if partner is None else (partner.hobbies or ""),
+        partner_gender="" if partner is None else (partner.gender or ""),
         anniversary=space_anniversary(session, space_id),
         today=today,
     )

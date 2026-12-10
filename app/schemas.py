@@ -176,6 +176,7 @@ class UserOut(SQLModel):
     avatar: str = ""
     birthday: str = ""
     hobbies: str = ""
+    gender: str = ""
     area: str = ""
 
 
@@ -190,6 +191,7 @@ class UpdateProfileRequest(SQLModel):
     avatar: str | None = None
     birthday: str | None = None
     hobbies: str | None = None
+    gender: str | None = None
     area: str | None = None
 
 

@@ -35,6 +35,7 @@ const form = reactive({
   avatar: "",
   birthday: "",
   hobbies: "",
+  gender: "",
   area: "",
 });
 
@@ -143,6 +144,7 @@ function syncFrom(me) {
   birthMonth.value = parts.month;
   birthDay.value = parts.day;
   form.hobbies = me?.hobbies || "";
+  form.gender = me?.gender || "";
   form.area = me?.area || "";
 }
 
@@ -199,6 +201,7 @@ async function saveProfile() {
       avatar: form.avatar,
       birthday: form.birthday,
       hobbies: form.hobbies.trim(),
+      gender: form.gender,
       area: form.area.trim(),
     });
     emit("updated", updated);
@@ -430,6 +433,19 @@ async function changePassword() {
           />
         </div>
       </div>
+
+      <label>
+        <span class="label-line">
+          性别
+          <em class="badge optional">可选</em>
+        </span>
+        <select v-model="form.gender">
+          <option value="">不填</option>
+          <option value="female">女</option>
+          <option value="male">男</option>
+        </select>
+        <small>助手对你说「你」，对另一半说「她」或「他」。不填就用名字，不会按名字猜。</small>
+      </label>
 
       <label>
         <span class="label-line">
