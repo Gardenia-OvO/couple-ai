@@ -9,6 +9,7 @@
 """
 
 import time
+from threading import Event
 
 import pytest
 from sqlmodel import select
@@ -63,7 +64,21 @@ def test_pieces_come_out_one_by_one(session, demo):
 def test_nothing_is_saved_until_the_stream_ends(session, demo):
     """吐了第一片，库里必须还是空的 —— 否则就不是"成功才落库"。"""
     conversation, history = turn(session, demo)
-    factory = make_stream(["猫", "。"])
+    # 消费者收到第一片时，后台有可能已经生成完。显式暂停模型再检查数据库。
+    resume = Event()
+
+    class PausedModel:
+        def bind_tools(self, tools):
+            return self
+
+        def stream(self, messages):
+            from langchain_core.messages import AIMessageChunk
+
+            yield AIMessageChunk(content="猫")
+            assert resume.wait(timeout=10), "等待中途落库检查超时"
+            yield AIMessageChunk(content="。")
+
+    factory = PausedModel()
 
     gen = stream_reply(
         conversation=conversation,
@@ -72,8 +87,11 @@ def test_nothing_is_saved_until_the_stream_ends(session, demo):
         user_id=demo["ming"],
         model=factory,
     )
-    assert next(gen) == ("delta", "猫")
-    assert session.exec(select(Message)).all() == [], "还没吐完就落库了"
+    try:
+        assert next(gen) == ("delta", "猫")
+        assert session.exec(select(Message)).all() == [], "还没吐完就落库了"
+    finally:
+        resume.set()
 
     list(gen)  # 吐完
     rows = session.exec(select(Message)).all()
