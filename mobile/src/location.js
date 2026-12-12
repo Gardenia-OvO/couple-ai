@@ -14,12 +14,11 @@ export function coordsFrom(position) {
   return { latitude, longitude };
 }
 
-const LOCATION_INTENT_RE =
-  /(附近|周边|周围|边上|这带|这一带|哪家|去哪|去哪儿|吃什么|吃啥|喝什么|玩什么|逛什么|约会|餐厅|饭店|火锅|烧烤|日料|川菜|粤菜|咖啡|奶茶|甜品|酒吧|电影|影院|公园|景点|博物馆|散步|打卡|酒店|民宿|停车|路线|怎么走|多远)/;
-
-/** 判断一句话是否可能需要当前位置，用于避免闲聊时突然弹出系统定位框。 */
+// 只在用户指向本人当前位置时读取坐标。约会、餐厅等类别本身不需要 GPS。
 export function needsLocation(text) {
-  return LOCATION_INTENT_RE.test(String(text || ""));
+  const query = String(text || "").trim();
+  if (/(?:不要|不用|别|拒绝|关闭).{0,5}定位/.test(query)) return false;
+  return /(?:^|[，。！？、\s]|我|我们|这边|这里|找|查|看|在|搜|下|个|家|去|问|推荐|看看|现在|当前位置)(?:附近|周边|周围|这一带)|离我(?:们)?(?:最近|多远|近)|我在哪/.test(query);
 }
 
 function withTimeout(promise, ms) {
@@ -74,13 +73,11 @@ async function readPosition(geolocation) {
 /**
  * 聊天发送前用的定位解析器：
  * - 拒绝后直接返回 null，不重复弹窗；
- * - 未授权时只有问附近/约会才弹系统权限框，普通闲聊直接跳过；
+ * - 普通闲聊和泛泛的约会建议不读取坐标或缓存；
  * - 短时间内复用缓存坐标，避免每句话都等 GPS；
- * - 已授权但处于弱 GPS 室内环境时，普通闲聊按短超时快速退回，不拖住对话。
  */
 export function createLocationResolver({
   cacheMs = 120_000,
-  idleTimeoutMs = 2500,
   queryTimeoutMs = 10_000,
   now = () => Date.now(),
 } = {}) {
@@ -88,7 +85,7 @@ export function createLocationResolver({
 
   async function read(geolocation, text = "") {
     if (!geolocation || typeof geolocation.getCurrentPosition !== "function") return null;
-    const wantLocation = needsLocation(text);
+    if (!needsLocation(text)) return null;
 
     try {
       if (typeof geolocation.checkPermissions === "function") {
@@ -99,24 +96,19 @@ export function createLocationResolver({
           return null;
         }
         if (state !== "granted") {
-          if (!wantLocation) return null;
-          if (typeof geolocation.requestPermissions === "function") {
-            const asked = await geolocation.requestPermissions();
-            if (asked?.location === "denied") {
-              cache = null;
-              return null;
-            }
+          const asked = await geolocation.requestPermissions?.();
+          if (asked?.location !== "granted") {
+            cache = null;
+            return null;
           }
         }
-      } else if (!wantLocation) {
-        return null;
       }
 
       if (cache && now() - cache.at < cacheMs) {
         return cache.coords;
       }
 
-      const timeoutMs = wantLocation ? queryTimeoutMs : idleTimeoutMs;
+      const timeoutMs = queryTimeoutMs;
       const position = await withTimeout(
         geolocation.getCurrentPosition({
           enableHighAccuracy: false,

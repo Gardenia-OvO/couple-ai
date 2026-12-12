@@ -12,9 +12,11 @@ from app.ai.chat import system_prompt
 from app.ai.couple_prompt import disambiguate, render_couple_section
 from app.ai.places import Place, place_section, resolve_place
 from app.ai.tools import local_today
+from app.services.date_plan import plan_guidance, plan_memories, wants_plan
 from app.services.errors import ConversationNotFound
 from app.services.heartbeat import HEARTBEAT_SECONDS, with_heartbeat
 from app.services.memory_service import (
+    MEMORY_CONTEXT_LIMIT,
     render_memories_for_prompt,
     retrieve_memories,
     space_anniversary,
@@ -185,12 +187,19 @@ def build_system_prompt(
     # 聊天接口始终带 user_id。
     if user_id is not None:
         parts.append(_couple_section(session, space_id=space_id, user_id=user_id, today=today))
+    planning = user_id is not None and wants_plan(query)
+    if planning:
+        rows = plan_memories(
+            session, space_id=space_id, viewer_id=user_id, rows=rows, limit=MEMORY_CONTEXT_LIMIT
+        )
     if rows:
         lines = render_memories_for_prompt(session, rows, space_id=space_id, viewer_id=user_id)
         parts.append(f"{MEMORY_SECTION_TITLE}\n{lines}\n\n{MEMORY_USAGE_RULES}")
 
     if place is not None and place.usable:
         parts.append(place_section(place))
+    if planning:
+        parts.append(plan_guidance(place))
     if history_truncated:
         parts.append(HISTORY_TRUNCATION_NOTE)
     return "\n\n".join(parts)

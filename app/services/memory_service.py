@@ -181,7 +181,7 @@ def retrieve_memories(
     picked = [
         row
         for row in (session.get(Memory, memory_id) for memory_id in vector_store.search(space_id, query, MEMORY_TOP_K))
-        if row is not None
+        if row is not None and row.space_id == space_id
     ]
 
     seen = {row.id for row in picked}

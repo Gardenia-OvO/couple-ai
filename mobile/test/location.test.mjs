@@ -116,9 +116,9 @@ test("currentCoords：没有插件、或者一直不返回，都当没有定位"
   assert.equal(await currentCoords(hung, { timeoutMs: 30 }), null);
 });
 
-test("needsLocation：只对问附近/吃喝玩乐/约会的消息触发位置需求", () => {
+test("needsLocation：约会灵感和指定目的地无需当前位置", () => {
   assert.equal(needsLocation("附近有什么好吃的？"), true);
-  assert.equal(needsLocation("周末约会去哪玩"), true);
+  assert.equal(needsLocation("周末约会去哪玩"), false);
   assert.equal(needsLocation("早安"), false);
   assert.equal(needsLocation("纪念日还有几天"), false);
 });
@@ -134,14 +134,14 @@ test("createLocationResolver：未授权时闲聊不弹权限框，问附近才�
 
   // 普通闲聊：不弹 requestPermissions，也不调用 getCurrentPosition
   assert.equal(await resolver.read(geo, "早安"), null);
-  assert.deepEqual(geo.calls, ["check"]);
+  assert.deepEqual(geo.calls, []);
 
   // 问附近去哪：触发权限申请并取坐标
   assert.deepEqual(await resolver.read(geo, "附近有什么餐厅？"), {
     latitude: 30.274085,
     longitude: 120.15507,
   });
-  assert.deepEqual(geo.calls, ["check", "check", "request", "get"]);
+  assert.deepEqual(geo.calls, ["check", "request", "get"]);
 });
 
 test("createLocationResolver：短时间内复用缓存坐标，过期后再重新获取", async () => {
@@ -154,7 +154,7 @@ test("createLocationResolver：短时间内复用缓存坐标，过期后再重�
 
   // 30 秒后再次发送：直接命中缓存，不调 getCurrentPosition
   clock += 30_000;
-  const second = await resolver.read(geo, "再推荐一家咖啡馆");
+  const second = await resolver.read(geo, "再推荐一家附近的咖啡馆");
   assert.deepEqual(second, { latitude: 30.274085, longitude: 120.15507 });
   assert.deepEqual(geo.calls, ["check", "get", "check"]);
 
@@ -179,16 +179,19 @@ test("createLocationResolver：已拒绝后即使命中缓存也立即返回 nul
   assert.equal(await resolver.read(geo, "附近吃什么"), null);
 });
 
-test("createLocationResolver：闲聊遇到弱 GPS 挂起时按短超时快速退回", async () => {
-  const geo = plugin({
-    getCurrentPosition() {
-      return new Promise(() => {});
-    },
-  });
-  const resolver = createLocationResolver({ idleTimeoutMs: 25, queryTimeoutMs: 500 });
+test("已授权且有缓存时，异地和闲聊也不附带当前位置", async () => {
+  const geo = plugin();
+  const resolver = createLocationResolver();
+  assert.ok(await resolver.read(geo, "帮我找附近适合约会的餐厅"));
+  for (const text of ["今天心情不错", "我喜欢咖啡", "上海外滩附近有什么餐厅",
+    "不要定位，找附近公园", "周末想带她出去玩", "厦门集美约会去哪"]) {
+    assert.equal(await resolver.read(geo, text), null, text);
+  }
+  assert.deepEqual(geo.calls, ["check", "get"]);
+});
 
-  const started = Date.now();
-  const result = await resolver.read(geo, "今天心情不错");
-  assert.equal(result, null);
-  assert.ok(Date.now() - started < 200);
+test("附近查询遇到 GPS 挂起仍按超时返回", async () => {
+  const geo = plugin({ getCurrentPosition: () => new Promise(() => {}) });
+  const resolver = createLocationResolver({ queryTimeoutMs: 25 });
+  assert.equal(await resolver.read(geo, "附近咖啡馆"), null);
 });
