@@ -1,5 +1,33 @@
 <!-- 移动端：登录 / 注册 → 建或加入空间 → 聊天（流式）→ 记忆 → 个人资料 / 空间资料。 -->
 <script setup>
+import { onUnmounted } from "vue";
+import { reminders, visibleReminders } from "./reminders.js";
+
+const clock = ref(Date.now());
+const dismissed = ref({});
+const updateClock = () => { clock.value = Date.now(); };
+let reminderTimer;
+onMounted(() => {
+  reminderTimer = setInterval(updateClock, 30000);
+  document.addEventListener("visibilitychange", updateClock);
+});
+onUnmounted(() => {
+  clearInterval(reminderTimer);
+  document.removeEventListener("visibilitychange", updateClock);
+});
+let reminderStorage;
+try { reminderStorage = window.localStorage; } catch { /* 仅本次有效 */ }
+const notices = computed(() => visibleReminders(
+  reminders(space.value, members.value, me.value?.id, clock.value),
+  dismissed.value, reminderStorage,
+));
+function dismissNotices() {
+  for (const { key, occurrence } of notices.value) {
+    dismissed.value[key] = occurrence;
+    try { reminderStorage?.setItem(key, occurrence); } catch { /* 仅本次有效 */ }
+  }
+}
+
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { Geolocation } from "@capacitor/geolocation";
 
@@ -773,6 +801,10 @@ onMounted(async () => {
         <span class="invite-hint">{{ copied ? "已复制 ✓" : "轻触复制邀请码" }}</span>
       </button>
 
+      <aside v-if="notices.length" class="date-notice" role="status">
+        <span>{{ notices.map(item => item.text).join('，') }}</span>
+        <button type="button" @click="dismissNotices">今天不再提醒</button>
+      </aside>
       <div ref="scroller" class="thread">
         <button
           v-if="hasMore"
@@ -1155,6 +1187,9 @@ button:disabled { opacity: .4; }
   background: var(--line);
 }
 
+.date-notice { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: rgba(208, 118, 110, .12); border-radius: 14px; font-size: 14px; }
+.date-notice span { flex: 1; overflow-wrap: anywhere; max-height: 4.5em; overflow: auto; }
+.date-notice button { flex: none; font-size: 13px; }
 .chat { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding-top: 12px; }
 
 .invite {
