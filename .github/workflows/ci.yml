@@ -1,0 +1,67 @@
+name: CI
+
+# 每次 push / PR 都跑一遍和本机完全相同的入口：./scripts/check.sh。
+#
+# 为什么不是把命令抄进 YAML：入口只有一份，本地和 CI 不会慢慢长歪。
+# MySQL 用 service 起一个真库，把 tests/test_mysql.py 那 6 条从「永远跳过」
+# 变成「真的在守」——它们管的正是 SQLite 查不出来的列长、外键、字符集。
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+          MYSQL_ROOT_HOST: "%"
+          MYSQL_DATABASE: couple_ai_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          # 和 .venv 里的版本对齐（requirements.txt 也是按 3.14 钉的）
+          python-version: "3.14"
+          cache: pip
+
+      - name: 安装依赖
+        run: pip install -r requirements.txt
+
+      - name: 跑全部测试
+        env:
+          MYSQL_TEST_URL: mysql+pymysql://root@127.0.0.1:3306/couple_ai_test?charset=utf8mb4
+        run: ./scripts/check.sh
+          PYTEST_ADDOPTS: --junitxml=pytest-results.xml
+
+      - name: 确认 MySQL 冒烟用例实际通过
+        run: |
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          cases = [case for case in ET.parse("pytest-results.xml").iter("testcase")
+                   if case.get("classname", "").split(".")[-1] == "test_mysql"]
+          passed = {case.get("name") for case in cases
+                    if all(case.find(tag) is None for tag in ("skipped", "failure", "error"))}
+          if len(passed) < 6 or len(passed) != len(cases):
+              raise SystemExit(f"MySQL 冒烟未全部通过，已通过 {len(passed)} / 收集 {len(cases)}")
+          print(f"MySQL 冒烟通过 {len(passed)} 条")
+          PY

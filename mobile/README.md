@@ -103,7 +103,9 @@ pnpm dev
 ## 验证（不用打开浏览器）
 
 ```bash
-node --test test/*.test.mjs       # 81 条：SSE 分片 / 心跳 / 坏帧 + Markdown + 谁说的 + API 请求形状与续期 + 资料接口 + 裁剪几何 + 生日规则 + 定位 / 周边搜索的请求体
+pnpm test                         # = node --test test/*.test.mjs，88 条
+                                  #   SSE 分片 / 心跳 / 坏帧 + Markdown + 谁说的 + API 请求形状与续期
+                                  #   + 资料接口 + 裁剪几何 + 生日规则 + 定位 / 周边搜索的请求体
 node scripts/smoke.mjs            # 端到端：真登录 + 真模型 + 真流式
 API=http://192.168.31.11:8000 node scripts/smoke.mjs   # 换成局域网地址
 ```

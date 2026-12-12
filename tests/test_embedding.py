@@ -14,6 +14,9 @@
 不必等上游写好。
 """
 
+import os
+from pathlib import Path
+
 import pytest
 
 from app.ai.embedding import EMBED_DIM, cosine, embed
@@ -89,3 +92,42 @@ def test_same_text_has_cosine_one():
 def test_embed_of_empty_text_is_the_zero_vector():
     """空文本没有 n-gram，累加不出东西来 —— 记为已知行为，而不是意外。"""
     assert embed("") == [0.0] * EMBED_DIM
+
+
+# ── 启动预热 ─────────────────────────────────────────────────────────
+
+def test_warm_up_is_free_for_the_placeholder_backend(monkeypatch):
+    """placeholder 没有模型：预热必须直接返回，不能顺手触发加载。"""
+    from app.ai import embedding
+
+    def boom(*args, **kwargs):
+        raise AssertionError("placeholder 不该加载模型")
+
+    monkeypatch.setattr(embedding, "_get_model", boom)
+    monkeypatch.setattr(embedding, "embed", boom)
+
+    assert embedding.warm_up() is False
+
+
+def test_warm_up_loads_the_model_and_runs_once(monkeypatch):
+    """真后端：既构造模型，也真跑一次（ONNX 会话是在第一次推理时才热的）。"""
+    from app.ai import embedding
+
+    steps = []
+    monkeypatch.setattr(embedding, "BACKEND", "fastembed")
+    monkeypatch.setattr(embedding, "_get_model", lambda: steps.append("model") or object())
+    monkeypatch.setattr(embedding, "embed", lambda text: steps.append(text) or [0.0])
+
+    assert embedding.warm_up() is True
+    assert steps == ["model", "预热"]
+
+
+def test_default_model_cache_lives_in_the_project():
+    """默认缓存必须落在仓库里，否则重启一次就要重下 95MB。"""
+    from app.ai import embedding
+
+    if os.getenv("FASTEMBED_CACHE"):
+        pytest.skip("显式设置了 FASTEMBED_CACHE")
+
+    expected = Path(embedding.__file__).resolve().parents[2] / "data" / "fastembed"
+    assert Path(embedding.CACHE_DIR) == expected

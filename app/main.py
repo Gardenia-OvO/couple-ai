@@ -12,7 +12,9 @@ FastAPI 应用入口。
 `--host 0.0.0.0` 不是可选项：默认只监听 127.0.0.1，手机上访问不到。
 """
 
+import logging
 import os
+import time
 from contextlib import asynccontextmanager
 
 from app import config
@@ -21,7 +23,6 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from contextlib import asynccontextmanager
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -30,12 +31,16 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 
+from app.ai.embedding import warm_up
 from app.api.routes.auth import router as auth_router
 from app.api.routes.chat import router as chat_router
 from app.api.routes.conversations import router as conversations_router
 from app.api.routes.memories import router as memories_router
 from app.api.routes.spaces import router as spaces_router
-from app.db import init_db
+from app.db import get_engine, init_db
+from app.logging_setup import setup_logging
+from app.middleware import RequestMetrics
+from app.schema_check import schema_problems
 from app.services.errors import (
     AlreadyInFullSpace,
     ConversationNotFound,
@@ -58,14 +63,52 @@ from app.services.errors import (
     UsernameAlreadyExist,
 )
 
+log = logging.getLogger(__name__)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     config.load()
-    init_db()          # 应用启动时建表
+    init_db()          # 应用启动时建表（只建不改：缺列由下面这一步拦）
+
+    # 老库少一列时，应用照样能起来、能登录，直到某条查询真的用到它才 500。
+    # 宁可在启动时带着清单拒绝启动，也不要把这件事留到用户面前。
+    problems = schema_problems(get_engine())
+    if problems:
+        detail = "\n".join(f"  · {one}" for one in problems)
+        raise RuntimeError(
+            "数据库表结构落后于模型（create_all 只建表、不改旧表）：\n"
+            f"{detail}\n"
+            "先跑 .venv/bin/python scripts/doctor.py 看清单，"
+            "再按 docs/开发路线图.md 跑对应的 migrate_*.py。"
+        )
+
+    # 嵌入模型也在这里加载：缓存命中 0.3–0.7s，首次下载 95MB 约 22s。
+    # 这笔账放在启动时是「启动慢一次」，放在第一句聊天上就是「卡死半天」——
+    # 而且那段时间连心跳都还没开始（心跳在流里面，提示词在流之前拼）。
+    started = time.perf_counter()
+    try:
+        warmed = warm_up()
+    except Exception as exc:
+        if config.is_production():
+            # 生产环境记忆检索是核心功能：带着一个加载不了的模型启动，等于
+            # 把 500 留给第一个用户。宁可现在失败。
+            raise RuntimeError(f"嵌入模型加载失败，记忆检索不可用：{exc}") from exc
+        log.warning(
+            "嵌入模型预热失败：第一句聊天会现场再试一次，仍然失败就换 "
+            "EMBED_BACKEND=placeholder 做界面演示",
+            exc_info=True,
+        )
+    else:
+        if warmed:
+            log.info("嵌入模型已就绪（%.1fs）", time.perf_counter() - started)
+
+    log.info("启动完成：数据库表结构与模型一致")
     yield
 
 
 # ① 先创建 app
+setup_logging()      # 必须在第一条业务日志之前，否则 INFO 会被默认级别吞掉
 app = FastAPI(title="Couple AI", version="0.2.0", lifespan=lifespan)
 
 
@@ -96,7 +139,12 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    # 让浏览器里的前端也能读到这个头，出问题时可以把 id 报给后端
+    expose_headers=["X-Request-ID"],
 )
+
+# 计时放在最外层（最后 add 的在外面）：连 CORS 和异常那一层也算进去
+app.add_middleware(RequestMetrics)
 
 
 # ③ 挂路由
@@ -218,5 +266,16 @@ def _invalid_credentials(request, exc):
 
 
 @app.get("/health")
-def health() -> dict:
-    return {"status": "ok"}
+def health():
+    """活着 = 进程在**且**数据库能查。
+
+    只回 {"status": "ok"} 的健康检查，在数据库挂掉时照样是绿的：
+    编排器不会重启、你也不会收到告警，直到第一批用户发消息才发现。
+    """
+    try:
+        with get_engine().connect() as connection:
+            connection.exec_driver_sql("SELECT 1")
+    except Exception:
+        log.exception("健康检查失败：数据库不可用")
+        return JSONResponse(status_code=503, content={"status": "error", "db": "down"})
+    return {"status": "ok", "db": "ok"}

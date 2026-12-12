@@ -18,6 +18,7 @@
 
 import hashlib
 import os
+from pathlib import Path
 
 import numpy as np
 
@@ -29,9 +30,14 @@ MODEL_NAME = "BAAI/bge-small-zh-v1.5"
 
 BACKEND = os.environ.get("EMBED_BACKEND", "fastembed")
 
-# 模型缓存放哪。fastembed 默认落在系统临时目录（/tmp/fastembed_cache）——
-# 容器一重建就没了，下次启动要重下 95MB。部署时用这个变量指到持久卷上。
-CACHE_DIR = os.environ.get("FASTEMBED_CACHE", "")
+# 模型缓存放哪。
+#
+# 不给默认值的话 fastembed 会落在系统临时目录（/tmp/fastembed_cache）：重启
+# 一次就没了，下次启动重下 95MB（实测 21.8s，而且发生在**第一句聊天**上）。
+# 所以默认放进项目的 data/（已在 .gitignore 里），和 Chroma 一样当派生数据。
+# 部署时仍然建议用 FASTEMBED_CACHE 指到持久卷，别放在容器临时层。
+_ROOT = Path(__file__).resolve().parents[2]
+CACHE_DIR = os.environ.get("FASTEMBED_CACHE") or str(_ROOT / "data" / "fastembed")
 
 # 两个后端的维度必须各自固定：它可以随后端变，但不可以在同一后端里变。
 EMBED_DIM = 512 if BACKEND == "fastembed" else 64
@@ -47,6 +53,21 @@ def _get_model():
 
         _model = TextEmbedding(model_name=MODEL_NAME, cache_dir=CACHE_DIR or None)
     return _model
+
+
+def warm_up() -> bool:
+    """启动时把模型加载好，别让第一句聊天替全站付这 95MB 的加载时间。
+
+    实测：缓存命中时一次加载 0.3–0.7s；首次下载 95MB 约 22s。这两种代价放在
+    启动阶段都能看见、都能等，放在用户第一句话里就只是「卡住」。
+
+    返回 False = 这个后端没有模型可加载（placeholder），调用方不必打日志。
+    """
+    if BACKEND == "placeholder":
+        return False
+    _get_model()
+    embed("预热")     # 只构造 TextEmbedding 还不够：让 ONNX 会话真正跑一次
+    return True
 
 
 def embed(text: str) -> list[float]:

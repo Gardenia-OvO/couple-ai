@@ -26,12 +26,14 @@
 """
 
 import logging
+import time
 
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
 from app.ai.chat import get_model
 from app.ai.places import search_nearby_places
 from app.ai.tools import TOOLS, TOOLS_BY_NAME
+from app.metrics import log_event
 
 log = logging.getLogger(__name__)
 
@@ -57,6 +59,15 @@ def _text_of(message) -> str:
     )
 
 
+def _usage(reply) -> dict:
+    """模型这次调用报的 token 数。假模型或老接口没有这个字段时给 None。"""
+    usage = getattr(reply, "usage_metadata", None) or {}
+    return {
+        "in_tokens": usage.get("input_tokens"),
+        "out_tokens": usage.get("output_tokens"),
+    }
+
+
 def _run_one(call: dict, *, place=None, propose=None) -> str:
     """执行一个工具调用，**任何**失败都折成一句模型能读的文本。
 
@@ -68,17 +79,21 @@ def _run_one(call: dict, *, place=None, propose=None) -> str:
     name = call.get("name")
     args = call.get("args") or {}
     tool = TOOLS_BY_NAME.get(name)
+    started = time.perf_counter()
+    ok = True
 
     if name == "propose_memory":
         # 和 search_nearby 一样：真正的副作用不在工具函数体里。
         # 没有注入回调时，模型只能得到「没记下」，不能靠直接 invoke 写库。
         if propose is None:
             content = "现在不能提议记下。请告诉用户还没记住，不要假装已经记下。"
+            ok = False
         else:
             try:
                 content = str(propose(args if isinstance(args, dict) else {}))
             except Exception as exc:  # noqa: BLE001 —— 提议失败不该变成 500
                 content = f"提议失败：{exc}。不要说已经记下了。"
+                ok = False
     elif name == "search_nearby":
         try:
             content = search_nearby_places(
@@ -89,17 +104,26 @@ def _run_one(call: dict, *, place=None, propose=None) -> str:
             )
         except Exception as exc:  # noqa: BLE001 —— 故意兜到底：工具的问题不该变成 500
             content = f"工具 {name} 执行失败：{exc}"
+            ok = False
     elif tool is None:
         content = f"没有叫 {name!r} 的工具。可用的是：{', '.join(TOOLS_BY_NAME)}"
+        ok = False
     else:
         try:
             content = str(tool.invoke(args))
         except Exception as exc:  # noqa: BLE001 —— 故意兜到底：工具的问题不该变成 500
             content = f"工具 {name} 执行失败：{exc}"
+            ok = False
 
     # tool 往返不落库（见文件头第 3 条），所以日志是唯一能回答
     # 「这句话它到底有没有真的去算」的地方。
     log.info("工具 %s(%s) → %s", name, args, content[:120])
+    log_event(
+        "tool",
+        name=name,
+        ok=ok,
+        ms=round((time.perf_counter() - started) * 1000, 1),
+    )
     return content
 
 
@@ -143,8 +167,16 @@ def run_tools(
 
     transcript = list(messages)
 
-    for _ in range(rounds):
+    for index in range(1, rounds + 1):
+        started = time.perf_counter()
         reply = bound.invoke(transcript)
+        log_event(
+            "llm",
+            stream=False,
+            round=index,
+            ms=round((time.perf_counter() - started) * 1000, 1),
+            **_usage(reply),
+        )
         transcript.append(reply)
 
         calls = reply.tool_calls or []
@@ -154,7 +186,16 @@ def run_tools(
         _append_tool_messages(transcript, calls, place=place, propose=propose)
 
     # 额度用完还想要工具：摘掉工具再问一次，逼它拿现有信息作答。
+    started = time.perf_counter()
     final = llm.invoke(transcript)
+    log_event(
+        "llm",
+        stream=False,
+        round=rounds + 1,
+        final=True,
+        ms=round((time.perf_counter() - started) * 1000, 1),
+        **_usage(final),
+    )
     transcript.append(final)
     return _text_of(final), transcript
 
@@ -192,15 +233,32 @@ def stream_tools(
 
     transcript = list(messages)
 
-    for _ in range(rounds):
+    for index in range(1, rounds + 1):
         # 这一轮的完整回复靠「片片相加」攒出来：模型分片给 tool_calls，
         # 只有拼到底才知道它要调什么、参数是什么。
         acc = None
+        started = time.perf_counter()
+        first_text_at = None
         for chunk in bound.stream(transcript):
-            acc = chunk if acc is None else acc + chunk
             text = _text_of(chunk)
+            if text and first_text_at is None:
+                first_text_at = time.perf_counter()
+            acc = chunk if acc is None else acc + chunk
             if text:
                 yield "delta", text
+
+        if acc is not None:
+            log_event(
+                "llm",
+                stream=True,
+                round=index,
+                ms=round((time.perf_counter() - started) * 1000, 1),
+                ttft_ms=(
+                    None if first_text_at is None
+                    else round((first_text_at - started) * 1000, 1)
+                ),
+                **_usage(acc),
+            )
 
         if acc is None:          # 一个字都没吐：没有可攒的，也就没有工具
             return
@@ -218,7 +276,26 @@ def stream_tools(
             yield "proposal", item
 
     # 额度用完：摘掉工具，把最后的正文流完
+    started = time.perf_counter()
+    first_text_at = None
+    tail = None
     for chunk in llm.stream(transcript):
         text = _text_of(chunk)
+        if text and first_text_at is None:
+            first_text_at = time.perf_counter()
+        tail = chunk
         if text:
             yield "delta", text
+
+    log_event(
+        "llm",
+        stream=True,
+        round=rounds + 1,
+        final=True,
+        ms=round((time.perf_counter() - started) * 1000, 1),
+        ttft_ms=(
+            None if first_text_at is None
+            else round((first_text_at - started) * 1000, 1)
+        ),
+        **_usage(tail),
+    )

@@ -40,13 +40,21 @@ def require_membership(session,*, user_id: int, space_id: int):
     # 3. 都过了 → return 那条 SpaceMember
     return member
 
-def list_messages(session, conversation_id: int) -> list[Message]:
-    """按 id 升序取这个会话的全部消息"""
-    return session.exec(
-        select(Message)
-        .where(Message.conversation_id == conversation_id)
-        .order_by(Message.id)
-    ).all()
+def list_messages(
+    session, conversation_id: int, limit: int | None = None
+) -> list[Message]:
+    """按 id 升序取消息。
+
+    给了 `limit` 就只要**最近** limit 条（先从数据库倒序取，再翻回升序）：
+    历史窗口只需要最后一段，没必要把一个几千条的会话整份读进内存。
+    调用方多取一条（limit+1）就能判断「后面还有没有被截掉的」。
+    """
+    query = select(Message).where(Message.conversation_id == conversation_id)
+    if limit is None:
+        return session.exec(query.order_by(Message.id)).all()
+
+    rows = session.exec(query.order_by(Message.id.desc()).limit(limit)).all()
+    return list(reversed(rows))
 
 # 会话还没说过话时的占位标题。第一句话落库时会被替换掉（见 chat_service.save_reply）。
 # 「新的会话」是建表时的默认值，历史上已经写进过一些行，所以两个都算占位。

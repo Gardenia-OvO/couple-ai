@@ -31,7 +31,10 @@ def main() -> int:
     lat = float(sys.argv[1]) if len(sys.argv) > 1 else 30.248
     lng = float(sys.argv[2]) if len(sys.argv) > 2 else 120.145
     keyword = sys.argv[3] if len(sys.argv) > 3 else "餐厅"
-    print(search_nearby_places(keyword, place=Place(latitude=lat, longitude=lng)))
+    result = search_nearby_places(keyword, place=Place(latitude=lat, longitude=lng))
+    print(result)
+    if "，找到 " not in result:
+        return 1
     return 0
 
 

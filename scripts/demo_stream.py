@@ -62,17 +62,20 @@ started = time.monotonic()
 stamps: list[float] = []
 print(f"问：{question}\n答：", end="", flush=True)
 
-for piece in stream_reply(
-    session, conversation=conversation, content=question, history=history
+for event, piece in stream_reply(
+    user_id=ming.id, conversation=conversation, content=question, history=history
 ):
+    if event != "delta" or not piece:
+        continue
     stamps.append(time.monotonic() - started)
     print(piece, end="", flush=True)
 
 total = time.monotonic() - started
 print(f"\n\n共 {len(stamps)} 片，总耗时 {total:.2f}s")
+assert stamps, "没有收到正文"
 print(f"首片 {stamps[0]:.2f}s，末片 {stamps[-1]:.2f}s")
 
-rows = session.exec(select(Message)).all()
+rows = session.exec(select(Message).order_by(Message.id)).all()
 print(f"库里 {len(rows)} 条：" + "、".join(f"{r.role}({len(r.content)} 字)" for r in rows))
 
 assert len(stamps) > 1, "只收到一片 —— 那不是流式"

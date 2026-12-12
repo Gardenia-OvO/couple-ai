@@ -54,6 +54,54 @@ MEMORY_USAGE_RULES = """\
    界面上会有确认卡片，不要把「还没写入」「确认后才会记下」再说一遍。
 """
 
+# ── 历史窗口：一次带多少对话进模型 ──────────────────────────────
+#
+# 不加闸门时历史会随聊天线性变长：输入 token 每轮都在涨、首字越来越慢，
+# 最后在某一句上直接超出模型上下文（DeepSeek 64k），用户聊到一半突然报错。
+#
+# 两道闸门同时生效，取更严的那个：
+#   · 条数：最近 20 轮（40 条），够模型接住「刚才说的」；
+#   · 字数：最近 20000 字。一条 2000 字的回答乘 40 条就是 8 万字，
+#     只有条数闸门拦不住。
+#
+# 历史里只有 user / assistant 两种消息（工具往返不落库），所以截断不会把
+# 一次工具调用和它的结果切开——这是当初「不落库」白捡的好处。
+MAX_HISTORY_MESSAGES = 40
+MAX_HISTORY_CHARS = 20000
+
+HISTORY_TRUNCATION_NOTE = """\
+## 更早的对话
+这次只带了最近的一段对话，更早的内容不在上面。不要假装记得没出现过的内容；
+需要时直接问对方，或者只用「已经记下的事」回答。"""
+
+
+def recent_history(rows: list[Message]) -> tuple[list[Message], bool]:
+    """取最近一段历史，返回 (消息, 是否丢了更早的内容)。
+
+    两条边界：
+      - 最后一条再长也保留：否则「只有一句超长提问」的会话会连当前问题都丢；
+      - 截完如果以助手的话开头，去掉它：让历史从用户那句开始，模型不会把
+        半截回答当成自己刚说过的。
+    """
+    truncated = len(rows) > MAX_HISTORY_MESSAGES
+    rows = rows[-MAX_HISTORY_MESSAGES:]
+
+    total = 0
+    start = 0
+    for index in range(len(rows) - 1, -1, -1):
+        total += len(rows[index].content or "")
+        if total > MAX_HISTORY_CHARS and index < len(rows) - 1:
+            start = index + 1
+            truncated = True
+            break
+    rows = rows[start:]
+
+    if rows and rows[0].role == "assistant":
+        rows = rows[1:]
+        truncated = True
+
+    return rows, truncated
+
 
 def place_for(session, *, user_id: int, latitude, longitude) -> Place:
     """这一轮的位置：请求里的经纬度优先，没有再用这个人资料里的城市。
@@ -110,6 +158,7 @@ def build_system_prompt(
     place: Place | None = None,
     user_id: int | None = None,
     now: datetime | None = None,
+    history_truncated: bool = False,
 ) -> str:
     """人设 + （知道说话人时）双方资料 + 已记下的事 + （有位置时）这一轮的位置。
 
@@ -125,6 +174,9 @@ def build_system_prompt(
 
     位置这一节只在**真有位置**时出现。没有定位、也没填城市时，多一个空标题
     只会让模型以为自己知道用户在哪。工具自己会在被调用时说明「没有位置」。
+
+    `history_truncated` 由 `build_history` 算好传进来：历史被窗口截过时，
+    要明说「更早的没带进来」，否则模型会顺口编一段它其实没看见的过去。
     """
     today = local_today(now)
     rows = retrieve_memories(session, space_id=space_id, query=query)
@@ -139,6 +191,8 @@ def build_system_prompt(
 
     if place is not None and place.usable:
         parts.append(place_section(place))
+    if history_truncated:
+        parts.append(HISTORY_TRUNCATION_NOTE)
     return "\n\n".join(parts)
 
 
@@ -152,20 +206,32 @@ def build_history(
     user_id: int | None = None,
     now: datetime | None = None,
 ) -> list[BaseMessage]:
-    """把库里的消息还原成模型要的格式。
+    """把库里的消息还原成模型要的格式，**只带最近一段**。
 
     `query` 只是路过：它不属于「历史」，但 system prompt 那一条要用它
     去挑记忆，所以必须跟着往下走。`place` 同理，只为写进 system 那一节。
+
+    窗口规则见 `recent_history` 和 `MAX_HISTORY_*`。被截过时 system prompt
+    里会多一节「更早的对话」，模型据此知道「不该假装记得」。
     """
+    rows, truncated = recent_history(
+        list_messages(session, conversation_id, limit=MAX_HISTORY_MESSAGES + 1)
+    )
     messages = [
         SystemMessage(
             content=build_system_prompt(
-                session, space_id=space_id, query=query, place=place, user_id=user_id, now=now
+                session,
+                space_id=space_id,
+                query=query,
+                place=place,
+                user_id=user_id,
+                now=now,
+                history_truncated=truncated,
             )
         )
     ]
 
-    for row in list_messages(session, conversation_id):
+    for row in rows:
         if row.role == "user":
             messages.append(HumanMessage(content=row.content))
         elif row.role == "assistant":
