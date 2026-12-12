@@ -143,6 +143,7 @@ def search_nearby_places(
     region: str | None = None,
     ak: str | None = None,
     fetch=None,
+    cards=None,
 ) -> str:
     """按这一轮的位置查周边，返回给模型读的纯文本。
 
@@ -197,6 +198,7 @@ def search_nearby_places(
         radius_note,
         results,
         explicit_region=bool(explicit_region),
+        cards=cards, ak=key,
     )
     return _redact(lines, key)
 
@@ -225,7 +227,7 @@ def _coordinate(value, low: float, high: float) -> float | None:
         return None
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not math.isfinite(number) or number < low or number > high:
         return None
@@ -238,7 +240,7 @@ def _parse_radius(value) -> tuple[int, str]:
         return DEFAULT_RADIUS, ""
     try:
         number = int(float(value))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return DEFAULT_RADIUS, f"半径 {value!r} 看不懂，已改用 {DEFAULT_RADIUS} 米"
     if number < MIN_RADIUS:
         return MIN_RADIUS, f"半径 {number} 太小，已改用 {MIN_RADIUS} 米"
@@ -291,7 +293,7 @@ def format_distance(meters) -> str:
         return ""
     try:
         value = int(float(meters))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return ""
     if value < 0:
         return ""
@@ -311,6 +313,7 @@ def _format_results(
     results,
     *,
     explicit_region: bool = False,
+    cards=None, ak="",
 ) -> str:
     with_distance = place.has_gps
     rows = []
@@ -321,6 +324,8 @@ def _format_results(
         line = _format_one(len(rows) + 1, item, with_distance=with_distance)
         if line:
             rows.append(line)
+            if cards is not None:
+                cards.append(_place_card(item, with_distance, ak))
         if len(rows) >= PAGE_SIZE:
             break
 
@@ -352,7 +357,7 @@ def _distance_key(item) -> int:
         return 10**12
     try:
         return int(float(detail.get("distance")))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 10**12
 
 
@@ -362,6 +367,30 @@ def _plain(value) -> str:
     if isinstance(value, list):
         return "、".join(str(each).strip() for each in value if str(each).strip())
     return str(value).strip()
+
+
+def _place_card(item, nearby, ak):
+    """只传地图公开字段，不传搜索起点、密钥或第三方链接。"""
+    detail = item.get("detail_info")
+    detail = detail if isinstance(detail, dict) else {}
+    loc = item.get("location")
+    loc = loc if isinstance(loc, dict) else {}
+    lat = _coordinate(loc.get("lat"), -90, 90)
+    lng = _coordinate(loc.get("lng"), -180, 180)
+    price = _plain(detail.get("price")).lstrip("¥￥")
+    address = _plain(item.get("address")) or "".join(
+        _plain(item.get(k)) for k in ("province", "city", "area")
+    )
+    card = {
+        "name": _redact(_plain(item.get("name")), ak)[:100],
+        "address": _redact(address, ak)[:180],
+        "price": price if _coordinate(price, 0.01, 1000000) else "",
+        "distance": format_distance(detail.get("distance", item.get("distance"))) if nearby else "",
+    }
+    if lat is not None and lng is not None and (lat or lng):
+        # 只有周边查询设置了 ret_coordtype=gcj02ll，区域查询沿用百度默认值。
+        card.update(lat=lat, lng=lng, coordType="gcj02" if nearby else "bd09ll")
+    return card
 
 
 def _format_one(index: int, item: dict, *, with_distance: bool) -> str | None:

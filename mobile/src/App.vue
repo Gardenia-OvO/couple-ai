@@ -7,6 +7,8 @@ import { api, getApiBase, setApiBase, streamChat } from "./api.js";
 import { createLocationResolver, needsLocation } from "./location.js";
 import { renderMarkdown } from "./markdown.js";
 import { shortDate, toolStatus } from "./labels.js";
+import PlaceCards from "./PlaceCards.vue";
+import { mergePlaces } from "./places.js";
 import MemoryView from "./MemoryView.vue";
 import ProfileView from "./ProfileView.vue";
 import SpaceProfileView from "./SpaceProfileView.vue";
@@ -461,7 +463,7 @@ async function send() {
   const index = messages.value.length - 1;
 
   try {
-    // 问附近/约会时提示正在定位并按需申请权限；普通闲聊只静默用缓存或短超时读取，不弹窗也不拖住发送。
+    // 仅明确询问当前位置时读取定位。
     if (needsLocation(question)) tool.value = "location";
     const place = await resolveLocation.read(Geolocation, question);
     tool.value = "";
@@ -475,6 +477,10 @@ async function send() {
         },
         onTool: (name) => {
           tool.value = name;
+        },
+        onPlaces: (places) => {
+          const reply = messages.value[index];
+          reply.places = mergePlaces(reply.places, places);
         },
         onProposal: (proposal) => {
           tool.value = "";
@@ -797,6 +803,7 @@ onMounted(async () => {
           ></div>
           <template v-else>{{ message.content }}</template>
 
+          <PlaceCards v-if="message.places?.length" :places="message.places" />
           <span v-if="message.streaming" class="caret">|</span>
         </div>
       </div>

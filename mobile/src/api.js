@@ -379,7 +379,7 @@ export async function streamChat(spaceId, content, handlers, conversationId = nu
           continue;
         }
 
-        const { delta, tool, proposal, done: finished, error } = event.payload;
+        const { delta, tool, places, proposal, done: finished, error } = event.payload;
         if (error) {
           // 标出来：这是**服务端说这一轮失败了**（库里没写），和「网线断了」
           // 不是一回事。前者该把气泡撤掉，后者该保留并去后台找补。
@@ -388,6 +388,7 @@ export async function streamChat(spaceId, content, handlers, conversationId = nu
           throw failure;
         }
         if (tool) handlers.onTool?.(tool);
+        if (Array.isArray(places)) handlers.onPlaces?.(places);
         if (proposal) handlers.onProposal?.(proposal);
         if (delta) handlers.onDelta?.(delta);
         if (finished) {

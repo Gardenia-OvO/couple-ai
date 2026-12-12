@@ -417,3 +417,14 @@ test("leaveSpace：退出当前空间走独立的 POST 路径", async () => {
   assert.equal(last().method, "POST");
   assert.equal(last().url, "/api/spaces/7/leave");
 });
+
+test("地点事件与助手正文分别交付", async () => {
+  const frames = 'data: {"places":[{"name":"样例茶馆"}]}\n\ndata: {"delta":"你好"}\n\ndata: {"done":true}\n\n';
+  globalThis.fetch = async () => new Response(frames, { headers: { "content-type": "text/event-stream" } });
+  const received = [];
+  await streamChat(7, "附近茶馆", {
+    onPlaces: items => received.push(items[0].name),
+    onDelta: text => received.push(text),
+  });
+  assert.deepEqual(received, ["样例茶馆", "你好"]);
+});

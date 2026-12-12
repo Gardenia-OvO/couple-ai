@@ -68,7 +68,7 @@ def _usage(reply) -> dict:
     }
 
 
-def _run_one(call: dict, *, place=None, propose=None) -> str:
+def _run_one(call: dict, *, place=None, propose=None, cards=None) -> str:
     """执行一个工具调用，**任何**失败都折成一句模型能读的文本。
 
     `search_nearby` 不走 `tool.invoke`：位置是这一轮请求的事实（手机定位
@@ -101,6 +101,7 @@ def _run_one(call: dict, *, place=None, propose=None) -> str:
                 place=place,
                 radius=args.get("radius"),
                 region=args.get("region"),
+                **({"cards": cards} if cards is not None else {}),
             )
         except Exception as exc:  # noqa: BLE001 —— 故意兜到底：工具的问题不该变成 500
             content = f"工具 {name} 执行失败：{exc}"
@@ -132,13 +133,13 @@ def _run_one(call: dict, *, place=None, propose=None) -> str:
 
 
 def _append_tool_messages(
-    transcript: list[BaseMessage], calls: list[dict], *, place=None, propose=None
+    transcript: list[BaseMessage], calls: list[dict], *, place=None, propose=None, cards=None
 ) -> None:
     """把一轮工具调用的结果按 id 回填进 transcript。"""
     for call in calls:
         transcript.append(
             ToolMessage(
-                content=_run_one(call, place=place, propose=propose),
+                content=_run_one(call, place=place, propose=propose, cards=cards),
                 # id 必须回填：模型一次要多个工具时，靠它把结果和请求对上。
                 tool_call_id=call.get("id") or call.get("name", "unknown"),
             )
@@ -275,7 +276,10 @@ def stream_tools(
         for call in calls:
             yield "tool", call.get("name")
         before = len(proposals)
-        _append_tool_messages(transcript, calls, place=place, propose=propose)
+        cards = []
+        _append_tool_messages(transcript, calls, place=place, propose=propose, cards=cards)
+        if cards:
+            yield "places", cards
         for item in proposals[before:]:
             yield "proposal", item
 

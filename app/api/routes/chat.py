@@ -91,6 +91,8 @@ def chat_stream(
                 elif kind == "tool":
                     # 让客户端知道「在干活」，而不是看起来卡住了
                     yield sse({"tool": value})
+                elif kind == "places":
+                    yield sse({"places": value})
                 elif kind == "proposal":
                     # 还没写入。客户端拿这帧画「要记下吗」。
                     yield sse({"proposal": value})

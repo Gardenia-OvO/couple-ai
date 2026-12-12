@@ -52,6 +52,10 @@ jobs:
         working-directory: mobile
         run: npx --yes pnpm@10 install --frozen-lockfile --ignore-scripts
 
+      - name: 构建移动端网页
+        working-directory: mobile
+        run: npx --yes pnpm@10 run build
+
       - name: 安装依赖
         run: pip install -r requirements.txt
 
