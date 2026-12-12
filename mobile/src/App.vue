@@ -4,7 +4,7 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { Geolocation } from "@capacitor/geolocation";
 
 import { api, getApiBase, setApiBase, streamChat } from "./api.js";
-import { currentCoords } from "./location.js";
+import { createLocationResolver, needsLocation } from "./location.js";
 import { renderMarkdown } from "./markdown.js";
 import { shortDate, toolStatus } from "./labels.js";
 import MemoryView from "./MemoryView.vue";
@@ -63,6 +63,7 @@ const messages = ref([]);
 const input = ref("");
 const tool = ref("");
 const pings = ref(0);
+const resolveLocation = createLocationResolver();
 const pendingProposals = ref([]);
 const busy = ref(false);
 const error = ref("");
@@ -460,10 +461,9 @@ async function send() {
   const index = messages.value.length - 1;
 
   try {
-    // 先要定位再开流。拒绝、超时、浏览器不给，都继续发——后端会用资料里的城市。
-    // 状态先写上：第一次授权可能要等用户点允许，别让输入框干等着像卡住。
-    tool.value = "location";
-    const place = await currentCoords(Geolocation);
+    // 问附近/约会时提示正在定位并按需申请权限；普通闲聊只静默用缓存或短超时读取，不弹窗也不拖住发送。
+    if (needsLocation(question)) tool.value = "location";
+    const place = await resolveLocation.read(Geolocation, question);
     tool.value = "";
     await streamChat(
       space.value.id,

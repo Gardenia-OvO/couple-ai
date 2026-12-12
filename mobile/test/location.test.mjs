@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { coordsFrom, currentCoords } from "../src/location.js";
+import { coordsFrom, createLocationResolver, currentCoords, needsLocation } from "../src/location.js";
 
 const HERE = { coords: { latitude: 30.274085, longitude: 120.15507 } };
 
@@ -33,9 +33,10 @@ test("coordsFrom：正常的经纬度原样留下", () => {
   assert.deepEqual(coordsFrom(HERE), { latitude: 30.274085, longitude: 120.15507 });
 });
 
-test("coordsFrom：超出范围、缺字段、不是数字，都当没有", () => {
+test("coordsFrom：超出范围、缺字段、不是数字、以及 (0,0)，都当没有", () => {
   assert.equal(coordsFrom({ coords: { latitude: 91, longitude: 120 } }), null);
   assert.equal(coordsFrom({ coords: { latitude: 30, longitude: 181 } }), null);
+  assert.equal(coordsFrom({ coords: { latitude: 0, longitude: 0 } }), null);
   assert.equal(coordsFrom({ coords: { latitude: 30 } }), null);
   assert.equal(coordsFrom(null), null);
   assert.equal(coordsFrom({ coords: { latitude: "北", longitude: 120 } }), null);
@@ -113,4 +114,81 @@ test("currentCoords：没有插件、或者一直不返回，都当没有定位"
     },
   });
   assert.equal(await currentCoords(hung, { timeoutMs: 30 }), null);
+});
+
+test("needsLocation：只对问附近/吃喝玩乐/约会的消息触发位置需求", () => {
+  assert.equal(needsLocation("附近有什么好吃的？"), true);
+  assert.equal(needsLocation("周末约会去哪玩"), true);
+  assert.equal(needsLocation("早安"), false);
+  assert.equal(needsLocation("纪念日还有几天"), false);
+});
+
+test("createLocationResolver：未授权时闲聊不弹权限框，问附近才请求授权", async () => {
+  const geo = plugin({
+    async checkPermissions() {
+      geo.calls.push("check");
+      return { location: "prompt" };
+    },
+  });
+  const resolver = createLocationResolver();
+
+  // 普通闲聊：不弹 requestPermissions，也不调用 getCurrentPosition
+  assert.equal(await resolver.read(geo, "早安"), null);
+  assert.deepEqual(geo.calls, ["check"]);
+
+  // 问附近去哪：触发权限申请并取坐标
+  assert.deepEqual(await resolver.read(geo, "附近有什么餐厅？"), {
+    latitude: 30.274085,
+    longitude: 120.15507,
+  });
+  assert.deepEqual(geo.calls, ["check", "check", "request", "get"]);
+});
+
+test("createLocationResolver：短时间内复用缓存坐标，过期后再重新获取", async () => {
+  let clock = 1000;
+  const geo = plugin();
+  const resolver = createLocationResolver({ cacheMs: 60_000, now: () => clock });
+
+  await resolver.read(geo, "附近吃什么");
+  assert.deepEqual(geo.calls, ["check", "get"]);
+
+  // 30 秒后再次发送：直接命中缓存，不调 getCurrentPosition
+  clock += 30_000;
+  const second = await resolver.read(geo, "再推荐一家咖啡馆");
+  assert.deepEqual(second, { latitude: 30.274085, longitude: 120.15507 });
+  assert.deepEqual(geo.calls, ["check", "get", "check"]);
+
+  // 过期后重新取一次
+  clock += 60_000;
+  await resolver.read(geo, "附近公园");
+  assert.deepEqual(geo.calls, ["check", "get", "check", "check", "get"]);
+});
+
+test("createLocationResolver：已拒绝后即使命中缓存也立即返回 null", async () => {
+  let state = "granted";
+  const geo = plugin({
+    async checkPermissions() {
+      geo.calls.push("check");
+      return { location: state };
+    },
+  });
+  const resolver = createLocationResolver({ cacheMs: 60_000 });
+
+  assert.ok(await resolver.read(geo, "附近吃什么"));
+  state = "denied";
+  assert.equal(await resolver.read(geo, "附近吃什么"), null);
+});
+
+test("createLocationResolver：闲聊遇到弱 GPS 挂起时按短超时快速退回", async () => {
+  const geo = plugin({
+    getCurrentPosition() {
+      return new Promise(() => {});
+    },
+  });
+  const resolver = createLocationResolver({ idleTimeoutMs: 25, queryTimeoutMs: 500 });
+
+  const started = Date.now();
+  const result = await resolver.read(geo, "今天心情不错");
+  assert.equal(result, null);
+  assert.ok(Date.now() - started < 200);
 });

@@ -94,7 +94,7 @@ def resolve_place(*, latitude, longitude, area: str = "") -> Place:
     """
     lat = _coordinate(latitude, -90, 90)
     lng = _coordinate(longitude, -180, 180)
-    if lat is None or lng is None:
+    if lat is None or lng is None or (lat == 0.0 and lng == 0.0):
         lat = lng = None
     return Place(latitude=lat, longitude=lng, area=" ".join((area or "").split()))
 
@@ -124,7 +124,9 @@ def place_section(place: Place) -> str:
         ]
     lines.append(
         "约会、吃饭、看电影、找景点这类「附近有什么 / 去哪」的问题，"
-        "调用 search_nearby，只传关键词和可选的半径（米）。不要自己编经纬度。"
+        "调用 search_nearby，只传关键词和可选的半径（米），不要自己编经纬度。"
+        "只有当用户明确问另一个城市或指定区域（如「去上海外滩吃什么」）时，"
+        "才传 region；问当前附近时不要传 region。"
     )
     lines.append(
         "拿到地点列表后，如果上面有这段关系记下的偏好（忌口、预算、不喜欢的活动），"
@@ -138,6 +140,7 @@ def search_nearby_places(
     *,
     place: Place | None,
     radius=None,
+    region: str | None = None,
     ak: str | None = None,
     fetch=None,
 ) -> str:
@@ -152,7 +155,9 @@ def search_nearby_places(
     if len(text) > KEYWORD_MAX:
         return _LONG_KEYWORD
 
-    if place is None or not place.usable:
+    explicit_region = " ".join(str(region or "").split())
+    target_place = Place(area=explicit_region) if explicit_region else place
+    if target_place is None or not target_place.usable:
         return _NO_PLACE
 
     key = map_ak() if ak is None else ak.strip()
@@ -160,7 +165,7 @@ def search_nearby_places(
         return _NO_KEY
 
     used_radius, radius_note = _parse_radius(radius)
-    params = _build_params(text, place, used_radius)
+    params = _build_params(text, target_place, used_radius)
     params["ak"] = key
 
     getter = baidu_fetch if fetch is None else fetch
@@ -187,10 +192,11 @@ def search_nearby_places(
 
     lines = _format_results(
         text,
-        place,
+        target_place,
         used_radius,
         radius_note,
         results,
+        explicit_region=bool(explicit_region),
     )
     return _redact(lines, key)
 
@@ -259,6 +265,7 @@ def _build_params(keyword: str, place: Place, radius: int) -> dict:
         params["radius"] = str(radius)
         params["coord_type"] = "1"
         params["ret_coordtype"] = "gcj02ll"
+        params["filter"] = "sort_name:distance|sort_rule:1"
     else:
         params["region"] = place.area
         params["city_limit"] = "true"
@@ -296,7 +303,15 @@ def format_distance(meters) -> str:
     return f"{text} 公里"
 
 
-def _format_results(keyword, place, radius, radius_note, results) -> str:
+def _format_results(
+    keyword,
+    place,
+    radius,
+    radius_note,
+    results,
+    *,
+    explicit_region: bool = False,
+) -> str:
     with_distance = place.has_gps
     rows = []
     ordered = sorted(results, key=_distance_key) if with_distance else list(results)
@@ -313,6 +328,11 @@ def _format_results(keyword, place, radius, radius_note, results) -> str:
         where = f"按手机定位搜索「{keyword}」，半径 {radius} 米"
         if radius_note:
             where += f"（{radius_note}）"
+    elif explicit_region:
+        where = (
+            f"按指定城市/区域「{place.area}」搜索「{keyword}」"
+            "（结果不含步行距离）"
+        )
     else:
         where = (
             f"按资料里的城市/区域「{place.area}」搜索「{keyword}」"
@@ -364,6 +384,12 @@ def _format_one(index: int, item: dict, *, with_distance: bool) -> str | None:
             distance = item.get("distance")
         parts.append(f"距离：{format_distance(distance) or '未知'}")
     parts.append(f"评分：{rating}")
+    price = _plain(detail.get("price"))
+    if price and price not in {"0", "0.0"}:
+        parts.append(f"人均：{price if price.startswith('¥') else f'¥{price}'}")
+    hours = _plain(detail.get("shop_hours"))
+    if hours:
+        parts.append(f"营业：{hours}")
     tag = _plain(detail.get("tag"))
     if tag:
         parts.append(f"类型：{tag}")

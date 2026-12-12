@@ -112,22 +112,24 @@ def add_days(start: str, days: int) -> str:
 
 
 @tool
-def search_nearby(keyword: str, radius: int = 3000) -> str:
+def search_nearby(keyword: str, radius: int = 3000, region: str = "") -> str:
     """按用户这一轮的位置，搜索附近的餐厅、景点、电影院等地点。
 
     用户在问约会去哪、附近吃什么、看电影、找景点时调用。
     只传关键词和可选半径，不要传经纬度：位置由系统从手机定位或个人资料里的
-    城市/区域带上。没有位置或没有地图密钥时，你会收到一句说明，这时告诉用户
-    原因，不要编造店名和距离。
+    城市/区域带上。只有用户明确提到另一个城市/区域（例如「上海外滩」）时，
+    才填 region；问当前附近时留空。没有位置或没有地图密钥时，你会收到一句说明，
+    这时告诉用户原因，不要编造店名和距离。
 
     Args:
         keyword: 搜索词，例如「餐厅」「川菜」「电影院」「公园」「咖啡馆」
         radius: 搜索半径，单位米。不传则用 3000。只在有手机定位时生效。
+        region: 目标城市或区域，例如「上海市」「杭州市西湖区」。问当前附近时留空。
     """
     # 模型真正的调用不走这里。agent 见到 search_nearby 时会把这一轮的位置
     # 注进 search_nearby_places。留下这个函数体，是为了直接 invoke（或者
     # 有人忘了注入位置）时按「没有位置」处理，而不是悄悄用一个过期坐标。
-    return search_nearby_places(keyword, radius=radius, place=None)
+    return search_nearby_places(keyword, radius=radius, region=region, place=None)
 
 
 @tool

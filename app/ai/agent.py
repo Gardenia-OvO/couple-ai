@@ -85,6 +85,7 @@ def _run_one(call: dict, *, place=None, propose=None) -> str:
                 args.get("keyword"),
                 place=place,
                 radius=args.get("radius"),
+                region=args.get("region"),
             )
         except Exception as exc:  # noqa: BLE001 —— 故意兜到底：工具的问题不该变成 500
             content = f"工具 {name} 执行失败：{exc}"

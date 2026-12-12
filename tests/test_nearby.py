@@ -33,15 +33,28 @@ def gps(area: str = "") -> Place:
     return Place(latitude=LAT, longitude=LNG, area=area)
 
 
-def poi(name, address="延安路 1 号", distance=420, rating="4.6", tag="中餐厅"):
+def poi(
+    name,
+    address="延安路 1 号",
+    distance=420,
+    rating="4.6",
+    tag="中餐厅",
+    price=None,
+    shop_hours=None,
+):
+    detail = {
+        "distance": distance,
+        "overall_rating": rating,
+        "tag": tag,
+    }
+    if price is not None:
+        detail["price"] = price
+    if shop_hours is not None:
+        detail["shop_hours"] = shop_hours
     return {
         "name": name,
         "address": address,
-        "detail_info": {
-            "distance": distance,
-            "overall_rating": rating,
-            "tag": tag,
-        },
+        "detail_info": detail,
     }
 
 
@@ -279,7 +292,17 @@ def test_resolve_place_keeps_a_valid_pair_and_cleans_the_area():
 
 @pytest.mark.parametrize(
     "latitude, longitude",
-    [(None, LNG), (LAT, None), (91, LNG), (LAT, 181), (float("nan"), LNG), (True, LNG), ("北边", LNG)],
+    [
+        (None, LNG),
+        (LAT, None),
+        (0, 0),
+        (0.0, 0.0),
+        (91, LNG),
+        (LAT, 181),
+        (float("nan"), LNG),
+        (True, LNG),
+        ("北边", LNG),
+    ],
 )
 def test_bad_coordinates_drop_the_pair_and_keep_the_area(latitude, longitude):
     place = resolve_place(latitude=latitude, longitude=longitude, area="杭州市西湖区")
@@ -287,6 +310,74 @@ def test_bad_coordinates_drop_the_pair_and_keep_the_area(latitude, longitude):
     assert not place.has_gps
     assert place.usable
     assert place.area == "杭州市西湖区"
+
+
+def test_explicit_region_overrides_gps_for_cross_city_search():
+    """手机在杭州，但用户明确问「上海外滩附近吃什么」时，按指定城市检索而不是搜杭州。"""
+    text, record = search(
+        "外滩 餐厅",
+        place=gps("杭州市西湖区"),
+        payload={"status": 0, "message": "ok", "results": [poi("外滩餐厅", distance=None, price="180")]},
+    )
+    # 没传 region 仍走手机定位
+    assert "location" in record.calls[0]
+
+    record2 = Record({"status": 0, "message": "ok", "results": [poi("外滩餐厅", distance=None, price="180")]})
+    text2 = search_nearby_places("外滩 餐厅", place=gps("杭州市西湖区"), region="上海市", ak=AK, fetch=record2)
+
+    params = record2.calls[0]
+    assert params["region"] == "上海市"
+    assert params["city_limit"] == "true"
+    assert "location" not in params
+    assert "上海市" in text2
+    assert "外滩餐厅" in text2
+    assert "人均：¥180" in text2
+    assert "米" not in text2.split("外滩餐厅", 1)[1]
+
+
+def test_explicit_region_works_even_without_any_place():
+    """没开定位也没填资料城市，但用户直接说了「北京三里屯有什么咖啡馆」，也能查。"""
+    record = Record({"status": 0, "message": "ok", "results": [poi("三里屯咖啡", distance=None)]})
+    text = search_nearby_places("三里屯 咖啡馆", place=Place(), region="北京市", ak=AK, fetch=record)
+
+    assert record.calls[0]["region"] == "北京市"
+    assert "三里屯咖啡" in text
+
+
+def test_gps_search_requests_distance_sort_and_shows_price_and_hours():
+    text, record = search(
+        place=gps(),
+        payload={
+            "status": 0,
+            "message": "ok",
+            "results": [poi("知味观", price="88", shop_hours="10:30-21:30")],
+        },
+    )
+
+    assert record.calls[0]["filter"] == "sort_name:distance|sort_rule:1"
+    assert "人均：¥88" in text
+    assert "营业：10:30-21:30" in text
+
+
+def test_run_tools_passes_explicit_region_to_places(monkeypatch):
+    monkeypatch.setenv("BAIDU_MAP_AK", AK)
+    seen = {}
+
+    def fetch(params):
+        seen["params"] = params
+        return {"status": 0, "message": "ok", "results": [poi("外滩小馆", distance=None)]}
+
+    monkeypatch.setattr("app.ai.places.baidu_fetch", fetch)
+    model = FakeModel(
+        asks_for(tool_call("search_nearby", {"keyword": "外滩 餐厅", "region": "上海市"})),
+        AIMessage(content="上海外滩可以去外滩小馆。"),
+    )
+
+    answer, _ = run_tools([], model=model, place=gps("杭州市西湖区"))
+
+    assert answer == "上海外滩可以去外滩小馆。"
+    assert seen["params"]["region"] == "上海市"
+    assert "location" not in seen["params"]
 
 
 def test_place_section_mentions_gps_without_leaking_coordinates():
