@@ -228,6 +228,8 @@ async function onSwitchSpace(spaceId) {
  * 那里有「加入 Ta 的空间」，正好是下一步该做的事。
  */
 async function onLeftSpace() {
+  space.value = null;
+  members.value = [];
   try {
     await refreshSpaces();
     await enterSpace(spaces.value[0] ?? null);
@@ -316,6 +318,7 @@ async function dismissProposal(item) {
 
 /** 进入某个空间：拉列表和成员，然后**开一个新的空会话** */
 async function enterSpace(next) {
+  members.value = [];
   space.value = next;
   if (!next) {
     conversations.value = [];
@@ -618,6 +621,71 @@ function scrollToBottom() {
 
 watch([() => messages.value.length, tailLength], scrollToBottom);
 
+import { Capacitor } from "@capacitor/core";
+import { LocalNotifications } from "@capacitor/local-notifications";
+import { dateQueue, planDates } from "./dateNotifications.js";
+
+const nativeDates = Capacitor.isNativePlatform() && Capacitor.isPluginAvailable("LocalNotifications");
+const applyDates = dateQueue(LocalNotifications);
+const dateKey = computed(() => me.value?.id && space.value?.id
+  ? "date-alerts:" + me.value.id + ":" + space.value.id : "");
+const alertsOn = ref(false);
+const alertStatus = ref("");
+const requesting = ref(false);
+let generation = 0;
+async function syncDates() {
+  if (!nativeDates) return;
+  const current = ++generation;
+  const enabled = Boolean(dateKey.value && alertsOn.value);
+  try {
+    const plan = enabled ? planDates(space.value, members.value, me.value.id,
+      dismissed.value, reminderStorage) : [];
+    const status = await applyDates(plan, enabled);
+    if (current === generation) alertStatus.value = status;
+  } catch {
+    if (current === generation) alertStatus.value = "通知同步失败，请检查系统通知设置后重试。";
+  }
+}
+async function toggleDates() {
+  const key = dateKey.value;
+  if (!key || requesting.value) return;
+  requesting.value = true;
+  try {
+    const next = !alertsOn.value;
+    if (next) {
+      const permission = await LocalNotifications.requestPermissions();
+      if (key !== dateKey.value) return;
+      if (permission.display !== "granted") {
+        alertStatus.value = "未开启，请在手机系统设置中允许通知。";
+        return;
+      }
+    }
+    reminderStorage.setItem(key, next ? "1" : "0");
+    alertsOn.value = next;
+    await syncDates();
+  } catch {
+    alertStatus.value = "无法保存设置，请检查设备权限。";
+  } finally {
+    requesting.value = false;
+  }
+}
+watch(dateKey, key => {
+  alertsOn.value = false;
+  alertStatus.value = "";
+  try { alertsOn.value = Boolean(key && reminderStorage?.getItem(key) === "1"); }
+  catch { alertStatus.value = "无法读取本机设置"; }
+  syncDates();
+}, { flush: "sync" });
+watch([space, members, dismissed], () => syncDates(), { deep: true });
+function resumeDates() {
+  if (!document.hidden) syncDates();
+}
+onMounted(() => {
+  if (!token.value) syncDates();
+  document.addEventListener("visibilitychange", resumeDates);
+});
+onUnmounted(() => document.removeEventListener("visibilitychange", resumeDates));
+
 // 从记忆/资料页切回来时把对话滚到底：不然看到的是很久以前的第一句，
 // 而用户刚离开的地方其实是最新的一句
 watch(page, (next) => {
@@ -878,7 +946,16 @@ onMounted(async () => {
       @updated-space="onSpaceUpdated"
       @left-space="onLeftSpace"
       @back="goBack"
-    />
+    >
+      <div v-if="nativeDates" class="card">
+        <strong>本机重要日期通知</strong>
+        <p>仅当前账号和空间生效。生日、纪念日前一天和当天北京时间 9 点提醒，同一天合并为一条。每次打开应用会更新未来一年的安排。</p>
+        <button type="button" :disabled="requesting" :aria-pressed="alertsOn" @click="toggleDates">
+          {{ alertsOn ? '关闭系统提醒' : '开启系统提醒' }}
+        </button>
+        <small role="status">{{ alertStatus }}</small>
+      </div>
+    </SpaceProfileView>
   </main>
 </template>
 

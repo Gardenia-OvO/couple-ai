@@ -119,6 +119,7 @@ async function copyInvite() {
       <p>这里的信息你们两个人看到的是同一份；谁改了，另一个人刷新后就能看到。</p>
     </div>
 
+    <slot />
     <div class="card">
       <label>
         <span class="label-line">
