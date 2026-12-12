@@ -50,8 +50,8 @@ jobs:
       - name: 跑全部测试
         env:
           MYSQL_TEST_URL: mysql+pymysql://root@127.0.0.1:3306/couple_ai_test?charset=utf8mb4
-        run: ./scripts/check.sh
           PYTEST_ADDOPTS: --junitxml=pytest-results.xml
+        run: ./scripts/check.sh
 
       - name: 确认 MySQL 冒烟用例实际通过
         run: |
