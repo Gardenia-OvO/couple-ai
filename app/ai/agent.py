@@ -117,7 +117,11 @@ def _run_one(call: dict, *, place=None, propose=None) -> str:
 
     # tool 往返不落库（见文件头第 3 条），所以日志是唯一能回答
     # 「这句话它到底有没有真的去算」的地方。
-    log.info("工具 %s 完成，ok=%s", name, ok)
+    # 日期结果可供排查。地点、记忆正文和用户传入的参数不进日志。
+    if name == "today" and ok:
+        log.info("工具 today → %s", content[:120])
+    else:
+        log.info("工具 %s 完成，ok=%s", name, ok)
     log_event(
         "tool",
         name=name,

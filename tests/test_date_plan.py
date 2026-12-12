@@ -78,3 +78,15 @@ def test_other_space_cannot_leak_even_with_stale_index(session, demo, monkeypatc
         )
         assert "外部空间忌口" not in prompt
         assert ("先问城市或商圈" in prompt) == (query == "约会去哪")
+
+
+def test_tool_logs_omit_private_inputs_and_results(caplog, monkeypatch):
+    from app.ai import agent
+
+    caplog.set_level("INFO", logger=agent.__name__)
+    monkeypatch.setattr(agent, "search_nearby_places", lambda *a, **kw: "私人地址")
+    agent._run_one({"name": "search_nearby", "args": {"keyword": "私人地点"}})
+    agent._run_one({"name": "propose_memory", "args": {"content": "私人偏好"}},
+                   propose=lambda args: "私人记忆")
+    assert "search_nearby" in caplog.text and "propose_memory" in caplog.text
+    assert "私人" not in caplog.text
