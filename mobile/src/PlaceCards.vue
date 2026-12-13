@@ -15,7 +15,7 @@ const visible = computed(() => props.places.slice(0, expanded.value ? 12 : 3)
       <strong>{{ place.name }}</strong>
       <p>{{ place.address || "暂无地址" }}</p>
       <footer>
-        <span>{{ place.distance ? "约 " + place.distance : "" }}</span>
+        <span>{{ place.distance ? "直线约 " + place.distance : "" }}</span>
         <span v-if="place.price">人均约 ¥{{ place.price }}</span>
         <a v-if="place.route" :href="place.route" target="_blank" rel="noopener noreferrer"
            :aria-label="'到' + place.name + '的驾车路线'">驾车路线 ↗</a>

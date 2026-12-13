@@ -195,6 +195,12 @@ test("附近查询遇到 GPS 挂起仍按超时返回", async () => {
   const resolver = createLocationResolver({ queryTimeoutMs: 25 });
   assert.equal(await resolver.read(geo, "附近咖啡馆"), null);
 });
+test('GPS 重复回调仅取首个有效值并结束监听', async()=>{
+  let calls=[];
+  const geo=plugin({watchPosition(options,fn){fn(HERE);fn(HERE);return Promise.resolve("id");},async clearWatch({id}){calls.push(id)}});
+  assert.deepEqual(await currentCoords(geo),HERE.coords);
+  assert.deepEqual(calls,["id"]);
+});
 
 test("Android 只允许大致位置时可定位，而且不要求升级为精确定位", async () => {
   const geo = plugin({
@@ -227,4 +233,39 @@ test("首次授权选择大致位置也会返回坐标，撤销全部权限后�
   state = { location: "denied", coarseLocation: "denied" };
   assert.equal(await resolver.read(geo, "附近咖啡馆"), null);
   assert.deepEqual(geo.calls, ["check", "request", "get", "check"]);
+});
+
+test("精确权限降为大致权限后不复用精确坐标，也不请求升级", async () => {
+  let fine = true;
+  const geo = plugin({
+    async checkPermissions() {
+      return { location: fine ? "granted" : "denied", coarseLocation: "granted" };
+    },
+    async getCurrentPosition(options) {
+      assert.equal(options.enableHighAccuracy, false);
+      return fine ? HERE : { coords: { latitude: 30, longitude: 120 } };
+    },
+  });
+  const resolver = createLocationResolver();
+  assert.deepEqual(await resolver.read(geo, "附近公园"), HERE.coords);
+  fine = false;
+  assert.deepEqual(await resolver.read(geo, "附近公园"), { latitude: 30, longitude: 120 });
+  assert.deepEqual(geo.calls, []);
+});
+
+test("明确拒绝定位时不触发权限或定位请求", async () => {
+  const geo = plugin();
+  const resolver = createLocationResolver();
+  assert.equal(await resolver.read(geo, "不允许使用 GPS，推荐附近公园"), null);
+  assert.deepEqual(geo.calls, []);
+});
+
+test("退出后丢弃在途定位结果，下次查询重新定位", async () => {
+  const resolver = createLocationResolver();
+  const geo = plugin();
+  const pending = resolver.read(geo, "附近公园");
+  resolver.clear();
+  assert.equal(await pending, null);
+  assert.deepEqual(await resolver.read(geo, "附近公园"), HERE.coords);
+  assert.deepEqual(geo.calls, ["check", "get", "check", "get"]);
 });

@@ -1,10 +1,38 @@
 <!-- 移动端：登录 / 注册 → 建或加入空间 → 聊天（流式）→ 记忆 → 个人资料 / 空间资料。 -->
 <script setup>
+import { onUnmounted } from "vue";
+import { reminders, visibleReminders } from "./reminders.js";
+
+const clock = ref(Date.now());
+const dismissed = ref({});
+const updateClock = () => { clock.value = Date.now(); };
+let reminderTimer;
+onMounted(() => {
+  reminderTimer = setInterval(updateClock, 30000);
+  document.addEventListener("visibilitychange", updateClock);
+});
+onUnmounted(() => {
+  clearInterval(reminderTimer);
+  document.removeEventListener("visibilitychange", updateClock);
+});
+let reminderStorage;
+try { reminderStorage = window.localStorage; } catch { /* 仅本次有效 */ }
+const notices = computed(() => visibleReminders(
+  reminders(space.value, members.value, me.value?.id, clock.value),
+  dismissed.value, reminderStorage,
+));
+function dismissNotices() {
+  for (const { key, occurrence } of notices.value) {
+    dismissed.value[key] = occurrence;
+    try { reminderStorage?.setItem(key, occurrence); } catch { /* 仅本次有效 */ }
+  }
+}
+
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { Geolocation } from "@capacitor/geolocation";
 
 import { api, getApiBase, setApiBase, streamChat } from "./api.js";
-import { createLocationResolver, needsLocation } from "./location.js";
+import { diagnose, createLocationResolver, needsLocation } from "./location.js";
 import { renderMarkdown } from "./markdown.js";
 import { shortDate, toolStatus } from "./labels.js";
 import PlaceCards from "./PlaceCards.vue";
@@ -71,7 +99,7 @@ const busy = ref(false);
 const error = ref("");
 const scroller = ref(null);
 
-const tailLength = computed(() => messages.value.at(-1)?.content.length ?? 0);
+const tailLength = computed(() => messages.value[messages.value.length - 1]?.content.length ?? 0);
 
 const meName = computed(() => me.value?.display_name || me.value?.username || "");
 const meInitial = computed(() => (meName.value || "?").slice(0, 1));
@@ -83,7 +111,13 @@ const memberCountLabel = computed(() => `${members.value.length}/${MAX_SPACE_MEM
 
 // 打包成 App 后页面在 http://localhost，必须告诉它后端在哪
 const isPackaged = typeof window !== "undefined" && !!window.Capacitor;
-const serverLabel = ref(getApiBase() || location.origin);
+const serverLabel=ref(getApiBase() || "点击设置后端地址");
+const checking=ref(false), checkedText=ref("");
+async function testDevice(){
+  checking.value=true;
+  checkedText.value="请允许定位，最多等待 30 秒。";
+  try {checkedText.value=await diagnose(Geolocation);} finally {checking.value=false;}
+}
 
 function editServer() {
   const next = window.prompt("后端地址（这台手机要能访问到）", getApiBase() || "http://192.168.1.10:8000");
@@ -200,6 +234,8 @@ async function onSwitchSpace(spaceId) {
  * 那里有「加入 Ta 的空间」，正好是下一步该做的事。
  */
 async function onLeftSpace() {
+  space.value = null;
+  members.value = [];
   try {
     await refreshSpaces();
     await enterSpace(spaces.value[0] ?? null);
@@ -288,6 +324,7 @@ async function dismissProposal(item) {
 
 /** 进入某个空间：拉列表和成员，然后**开一个新的空会话** */
 async function enterSpace(next) {
+  members.value = [];
   space.value = next;
   if (!next) {
     conversations.value = [];
@@ -565,6 +602,7 @@ async function recoverTurn(question) {
 async function signOut() {
   // 先让后端作废 refresh token，再清界面。顺序反了就拿不到那条 token 了，
   // 它会在服务端活到 30 天后——「退出登录」就成了一句空话。
+  resolveLocation.clear();
   await api.logout();
   token.value = "";
   space.value = null;
@@ -589,6 +627,71 @@ function scrollToBottom() {
 }
 
 watch([() => messages.value.length, tailLength], scrollToBottom);
+
+import { Capacitor } from "@capacitor/core";
+import { LocalNotifications } from "@capacitor/local-notifications";
+import { dateQueue, planDates } from "./dateNotifications.js";
+
+const nativeDates = Capacitor.isNativePlatform() && Capacitor.isPluginAvailable("LocalNotifications");
+const applyDates = dateQueue(LocalNotifications);
+const dateKey = computed(() => me.value?.id && space.value?.id
+  ? "date-alerts:" + me.value.id + ":" + space.value.id : "");
+const alertsOn = ref(false);
+const alertStatus = ref("");
+const requesting = ref(false);
+let generation = 0;
+async function syncDates() {
+  if (!nativeDates) return;
+  const current = ++generation;
+  const enabled = Boolean(dateKey.value && alertsOn.value);
+  try {
+    const plan = enabled ? planDates(space.value, members.value, me.value.id,
+      dismissed.value, reminderStorage) : [];
+    const status = await applyDates(plan, enabled);
+    if (current === generation) alertStatus.value = status;
+  } catch {
+    if (current === generation) alertStatus.value = "通知同步失败，请检查系统通知设置后重试。";
+  }
+}
+async function toggleDates() {
+  const key = dateKey.value;
+  if (!key || requesting.value) return;
+  requesting.value = true;
+  try {
+    const next = !alertsOn.value;
+    if (next) {
+      const permission = await LocalNotifications.requestPermissions();
+      if (key !== dateKey.value) return;
+      if (permission.display !== "granted") {
+        alertStatus.value = "未开启，请在手机系统设置中允许通知。";
+        return;
+      }
+    }
+    reminderStorage.setItem(key, next ? "1" : "0");
+    alertsOn.value = next;
+    await syncDates();
+  } catch {
+    alertStatus.value = "无法保存设置，请检查设备权限。";
+  } finally {
+    requesting.value = false;
+  }
+}
+watch(dateKey, key => {
+  alertsOn.value = false;
+  alertStatus.value = "";
+  try { alertsOn.value = Boolean(key && reminderStorage?.getItem(key) === "1"); }
+  catch { alertStatus.value = "无法读取本机设置"; }
+  syncDates();
+}, { flush: "sync" });
+watch([space, members, dismissed], () => syncDates(), { deep: true });
+function resumeDates() {
+  if (!document.hidden) syncDates();
+}
+onMounted(() => {
+  if (!token.value) syncDates();
+  document.addEventListener("visibilitychange", resumeDates);
+});
+onUnmounted(() => document.removeEventListener("visibilitychange", resumeDates));
 
 // 从记忆/资料页切回来时把对话滚到底：不然看到的是很久以前的第一句，
 // 而用户刚离开的地方其实是最新的一句
@@ -685,6 +788,10 @@ onMounted(async () => {
     <!-- ① 登录 / 注册：两个标签页，各一个按钮 -->
     <section v-if="!token" class="centered">
       <div class="auth">
+        <div class="gps">
+          <button type="button" :disabled="checking" @click="testDevice">{{ checking ? "正在定位…" : "测试手机定位" }}</button>
+          <p role="status">{{checkedText || "无需登录，仅在本机测试，不上传坐标。"}}</p>
+        </div>
         <div class="tabs">
           <button :class="{ on: mode === 'login' }" @click="switchMode('login')">登录</button>
           <button :class="{ on: mode === 'register' }" @click="switchMode('register')">注册</button>
@@ -773,6 +880,10 @@ onMounted(async () => {
         <span class="invite-hint">{{ copied ? "已复制 ✓" : "轻触复制邀请码" }}</span>
       </button>
 
+      <aside v-if="notices.length" class="date-notice" role="status">
+        <span>{{ notices.map(item => item.text).join('，') }}</span>
+        <button type="button" @click="dismissNotices">今天不再提醒</button>
+      </aside>
       <div ref="scroller" class="thread">
         <button
           v-if="hasMore"
@@ -846,7 +957,16 @@ onMounted(async () => {
       @updated-space="onSpaceUpdated"
       @left-space="onLeftSpace"
       @back="goBack"
-    />
+    >
+      <div v-if="nativeDates" class="card">
+        <strong>本机重要日期通知</strong>
+        <p>仅当前账号和空间生效。生日、纪念日前一天和当天北京时间 9 点提醒，同一天合并为一条。每次打开应用会更新未来一年的安排。</p>
+        <button type="button" :disabled="requesting" :aria-pressed="alertsOn" @click="toggleDates">
+          {{ alertsOn ? '关闭系统提醒' : '开启系统提醒' }}
+        </button>
+        <small role="status">{{ alertStatus }}</small>
+      </div>
+    </SpaceProfileView>
   </main>
 </template>
 
@@ -883,7 +1003,7 @@ main {
   margin: 0 auto;
   /* 顶部留出状态栏/刘海的高度：少了这一行，内容会贴着屏幕最上沿 */
   padding: calc(var(--safe-top) + 10px) 22px calc(var(--safe-bottom) + 12px);
-  height: 100dvh;
+  height: 100vh; height: 100dvh;
   display: flex;
   flex-direction: column;
 }
@@ -1066,7 +1186,10 @@ header {
   padding: 24px 0;
   overflow-y: auto;
 }
-.auth { width: 100%; display: flex; flex-direction: column; gap: 18px; }
+.auth { transform: translateZ(0); width:100%;display:flex;flex-direction:column;gap:14px;margin:auto 0; }
+.gps {padding:14px 16px;background:#f0f5f4;border-radius:16px;}
+.gps button {background:transparent;border:0;color:#14645d;font-weight:600;font-size:16px;padding:6px 0;}
+.gps p {font-size:13px;line-height:1.5;margin:3px 0;color:#425950;}
 
 .tabs { display: flex; gap: 22px; border-bottom: 1px solid var(--line); }
 .tabs button {
@@ -1155,6 +1278,9 @@ button:disabled { opacity: .4; }
   background: var(--line);
 }
 
+.date-notice { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: rgba(208, 118, 110, .12); border-radius: 14px; font-size: 14px; }
+.date-notice span { flex: 1; overflow-wrap: anywhere; max-height: 4.5em; overflow: auto; }
+.date-notice button { flex: none; font-size: 13px; }
 .chat { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding-top: 12px; }
 
 .invite {

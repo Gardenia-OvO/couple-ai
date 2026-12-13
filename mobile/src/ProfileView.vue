@@ -12,6 +12,23 @@ import { computed, reactive, ref, watch } from "vue";
 import AvatarCropper from "./AvatarCropper.vue";
 import BirthdaySelect from "./BirthdaySelect.vue";
 import { api } from "./api.js";
+import { Geolocation } from "@capacitor/geolocation";
+import { currentCoords } from "./location.js";
+const areaLookupEnabled = import.meta.env.VITE_AREA_LOOKUP === "true";
+const locating=ref(false), locationHint=ref("");
+async function fillArea(){
+  locating.value=true;
+  locationHint.value="";
+  try {
+    const coords=await currentCoords(Geolocation,{timeoutMs:30000});
+    if(!coords){locationHint.value="未取得位置，请检查权限或手动填写。";return;}
+    const result=await api.previewArea(coords);
+    if(!result.area) throw new Error();
+    form.area=result.area;
+    locationHint.value="点击保存资料后生效。";
+  } catch(e){locationHint.value=e.status===503?e.message:"请检查后端地址和定位接口。";}
+  finally{locating.value=false;}
+}
 import {
   clampDay,
   composeBirthday,
@@ -467,7 +484,7 @@ async function changePassword() {
           <em class="badge optional">可选</em>
         </span>
         <input
-          v-model="form.area"
+          v-model="form.area" :disabled="locating"
           maxlength="40"
           placeholder="例如：杭州市西湖区"
         />
@@ -477,10 +494,14 @@ async function changePassword() {
         </small>
       </label>
 
+      <div v-if="areaLookupEnabled" class="avatar-actions">
+        <button type="button" class="line tiny" :disabled="locating || saving" @click="fillArea">{{ locating ? "正在定位…" : "定位并填入市区" }}</button>
+        <small role="status">{{ locationHint || "通过后端向百度地图查询市区，不保存坐标。" }}</small>
+      </div>
       <p v-if="error" class="error">{{ error }}</p>
       <p v-if="notice" class="notice">{{ notice }}</p>
 
-      <button class="primary" :disabled="saving" @click="saveProfile">
+      <button class="primary" :disabled="saving || locating" @click="saveProfile">
         {{ saving ? "保存中…" : "保存资料" }}
       </button>
     </div>
