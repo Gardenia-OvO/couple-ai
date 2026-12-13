@@ -30,3 +30,12 @@ mobile/android/capacitor-cordova-android-plugins/build/
 
 # iOS 构建产物（未签名的 .ipa，装不上，只用于签名/留档）
 build-ios/
+
+# Windows local data and pnpm workspace
+*.db.*
+*.db-*
+*.sqlite*
+.env.*
+!.env.example
+.tmp/
+mobile/package-lock.json

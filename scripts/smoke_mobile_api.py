@@ -68,7 +68,7 @@ def main() -> int:
     me_b = call("GET", "/api/auth/me", token=token_b).json()
     check(me_a["username"] == MING and me_b["username"] == HONG, "/auth/me 各自返回自己")
     check(
-        set(me_a) == {"id", "username", "display_name", "phone", "avatar", "birthday", "hobbies"},
+        set(me_a) == {"id", "username", "display_name", "phone", "avatar", "birthday", "hobbies", "gender", "area"},
         "/auth/me 返回资料字段，但不泄露 password_hash",
     )
 
