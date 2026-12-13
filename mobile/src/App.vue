@@ -32,7 +32,7 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { Geolocation } from "@capacitor/geolocation";
 
 import { api, getApiBase, setApiBase, streamChat } from "./api.js";
-import { createLocationResolver, needsLocation } from "./location.js";
+import { diagnose, createLocationResolver, needsLocation } from "./location.js";
 import { renderMarkdown } from "./markdown.js";
 import { shortDate, toolStatus } from "./labels.js";
 import PlaceCards from "./PlaceCards.vue";
@@ -99,7 +99,7 @@ const busy = ref(false);
 const error = ref("");
 const scroller = ref(null);
 
-const tailLength = computed(() => messages.value.at(-1)?.content.length ?? 0);
+const tailLength = computed(() => messages.value[messages.value.length - 1]?.content.length ?? 0);
 
 const meName = computed(() => me.value?.display_name || me.value?.username || "");
 const meInitial = computed(() => (meName.value || "?").slice(0, 1));
@@ -111,7 +111,13 @@ const memberCountLabel = computed(() => `${members.value.length}/${MAX_SPACE_MEM
 
 // 打包成 App 后页面在 http://localhost，必须告诉它后端在哪
 const isPackaged = typeof window !== "undefined" && !!window.Capacitor;
-const serverLabel = ref(getApiBase() || location.origin);
+const serverLabel=ref(getApiBase() || "点击设置后端地址");
+const checking=ref(false), checkedText=ref("");
+async function testDevice(){
+  checking.value=true;
+  checkedText.value="请允许定位，最多等待 30 秒。";
+  try {checkedText.value=await diagnose(Geolocation);} finally {checking.value=false;}
+}
 
 function editServer() {
   const next = window.prompt("后端地址（这台手机要能访问到）", getApiBase() || "http://192.168.1.10:8000");
@@ -596,6 +602,7 @@ async function recoverTurn(question) {
 async function signOut() {
   // 先让后端作废 refresh token，再清界面。顺序反了就拿不到那条 token 了，
   // 它会在服务端活到 30 天后——「退出登录」就成了一句空话。
+  resolveLocation.clear();
   await api.logout();
   token.value = "";
   space.value = null;
@@ -781,6 +788,10 @@ onMounted(async () => {
     <!-- ① 登录 / 注册：两个标签页，各一个按钮 -->
     <section v-if="!token" class="centered">
       <div class="auth">
+        <div class="gps">
+          <button type="button" :disabled="checking" @click="testDevice">{{ checking ? "正在定位…" : "测试手机定位" }}</button>
+          <p role="status">{{checkedText || "无需登录，仅在本机测试，不上传坐标。"}}</p>
+        </div>
         <div class="tabs">
           <button :class="{ on: mode === 'login' }" @click="switchMode('login')">登录</button>
           <button :class="{ on: mode === 'register' }" @click="switchMode('register')">注册</button>
@@ -992,7 +1003,7 @@ main {
   margin: 0 auto;
   /* 顶部留出状态栏/刘海的高度：少了这一行，内容会贴着屏幕最上沿 */
   padding: calc(var(--safe-top) + 10px) 22px calc(var(--safe-bottom) + 12px);
-  height: 100dvh;
+  height: 100vh; height: 100dvh;
   display: flex;
   flex-direction: column;
 }
@@ -1175,7 +1186,10 @@ header {
   padding: 24px 0;
   overflow-y: auto;
 }
-.auth { width: 100%; display: flex; flex-direction: column; gap: 18px; }
+.auth { transform: translateZ(0); width:100%;display:flex;flex-direction:column;gap:14px;margin:auto 0; }
+.gps {padding:14px 16px;background:#f0f5f4;border-radius:16px;}
+.gps button {background:transparent;border:0;color:#14645d;font-weight:600;font-size:16px;padding:6px 0;}
+.gps p {font-size:13px;line-height:1.5;margin:3px 0;color:#425950;}
 
 .tabs { display: flex; gap: 22px; border-bottom: 1px solid var(--line); }
 .tabs button {

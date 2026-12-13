@@ -195,3 +195,9 @@ test("附近查询遇到 GPS 挂起仍按超时返回", async () => {
   const resolver = createLocationResolver({ queryTimeoutMs: 25 });
   assert.equal(await resolver.read(geo, "附近咖啡馆"), null);
 });
+test('GPS 重复回调仅取首个有效值并结束监听', async()=>{
+  let calls=[];
+  const geo=plugin({watchPosition(options,fn){fn(HERE);fn(HERE);return Promise.resolve("id");},async clearWatch({id}){calls.push(id)}});
+  assert.deepEqual(await currentCoords(geo),HERE.coords);
+  assert.deepEqual(calls,["id"]);
+});

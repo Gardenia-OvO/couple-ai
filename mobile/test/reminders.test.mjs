@@ -32,3 +32,4 @@ test("关闭只影响当前账号、空间和当天", () => {
   assert.deepEqual(visibleReminders(tomorrow, saved, undefined), []);
   assert.deepEqual(visibleReminders(today, {}, undefined), today);
 });
+

@@ -39,6 +39,7 @@ export function canDeleteMemory(memory, meId) {
 
 /** 工具帧上给人看的名字。不认识的就原样显示，别假装知道它是什么。 */
 const TOOL_STATUS = {
+  current_area: "所在城市和区县",
   location: "你的位置",
   today: "今天的日期",
   days_between: "两个日期差几天",

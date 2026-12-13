@@ -166,6 +166,7 @@ export const api = {
    * 为什么不在登录时顺便存下来：access token 2 小时就换一次，但用户可能
    * 换账号、换空间；每次进页面问一次后端，永远不会和 token 里的身份对不上。
    */
+  previewArea({latitude,longitude}) {return request("/api/auth/me/location",{method:"POST",body:{latitude,longitude}});},
   me() {
     return request("/api/auth/me");
   },
