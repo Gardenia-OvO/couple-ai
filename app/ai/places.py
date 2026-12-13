@@ -265,6 +265,7 @@ def _build_params(keyword: str, place: Place, radius: int) -> dict:
     if place.has_gps:
         params["location"] = f"{place.latitude:.6f},{place.longitude:.6f}"
         params["radius"] = str(radius)
+        params["radius_limit"] = "true"  # 百度默认允许召回半径外的地点。
         params["coord_type"] = "1"
         params["ret_coordtype"] = "gcj02ll"
         params["filter"] = "sort_name:distance|sort_rule:1"

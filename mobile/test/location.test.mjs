@@ -195,3 +195,36 @@ test("附近查询遇到 GPS 挂起仍按超时返回", async () => {
   const resolver = createLocationResolver({ queryTimeoutMs: 25 });
   assert.equal(await resolver.read(geo, "附近咖啡馆"), null);
 });
+
+test("Android 只允许大致位置时可定位，而且不要求升级为精确定位", async () => {
+  const geo = plugin({
+    async checkPermissions() {
+      geo.calls.push("check");
+      return { location: "denied", coarseLocation: "granted" };
+    },
+  });
+  const resolver = createLocationResolver();
+  assert.deepEqual(await resolver.read(geo, "附近咖啡馆"), coordsFrom(HERE));
+  assert.deepEqual(await currentCoords(geo), coordsFrom(HERE));
+  assert.deepEqual(geo.calls, ["check", "get", "check", "get"]);
+});
+
+test("首次授权选择大致位置也会返回坐标，撤销全部权限后清空缓存", async () => {
+  let state = { location: "prompt", coarseLocation: "prompt" };
+  const geo = plugin({
+    async checkPermissions() {
+      geo.calls.push("check");
+      return state;
+    },
+    async requestPermissions() {
+      geo.calls.push("request");
+      state = { location: "denied", coarseLocation: "granted" };
+      return state;
+    },
+  });
+  const resolver = createLocationResolver();
+  assert.deepEqual(await resolver.read(geo, "附近咖啡馆"), coordsFrom(HERE));
+  state = { location: "denied", coarseLocation: "denied" };
+  assert.equal(await resolver.read(geo, "附近咖啡馆"), null);
+  assert.deepEqual(geo.calls, ["check", "request", "get", "check"]);
+});

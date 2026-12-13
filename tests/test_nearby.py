@@ -89,6 +89,7 @@ def test_gps_query_is_latitude_first_and_declares_wgs84():
     assert params["location"] == f"{LAT:.6f},{LNG:.6f}"
     assert params["coord_type"] == "1"
     assert params["radius"] == "3000"
+    assert params["radius_limit"] == "true"
     assert params["query"] == "餐厅"
     assert params["ak"] == AK
     assert "region" not in params
@@ -116,6 +117,7 @@ def test_area_search_has_no_walking_distance():
     params = record.calls[0]
     assert params["region"] == "杭州市西湖区"
     assert params["city_limit"] == "true"
+    assert "radius_limit" not in params
     assert "location" not in params
     assert "半径" not in text
     assert "没有手机定位" in text
