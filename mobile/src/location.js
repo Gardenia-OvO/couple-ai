@@ -52,14 +52,21 @@ export async function currentCoords(geolocation, { timeoutMs = 10000 } = {}) {
   }
 }
 
+// Android 可以只给大致位置。本项目始终 request enableHighAccuracy=false，
+// 因此已有粗略权限就够用，不弹升级精确定位的权限框。
+function hasLocationPermission(status) {
+  return status?.location === "granted" || status?.coarseLocation === "granted";
+}
+
 async function readPosition(geolocation) {
   if (typeof geolocation.checkPermissions === "function") {
     const checked = await geolocation.checkPermissions();
-    const state = checked?.location;
-    if (state === "denied") return null;
-    if (state !== "granted" && typeof geolocation.requestPermissions === "function") {
-      const asked = await geolocation.requestPermissions();
-      if (asked?.location === "denied") return null;
+    if (!hasLocationPermission(checked)) {
+      if (checked?.location === "denied") return null;
+      if (typeof geolocation.requestPermissions === "function") {
+        const asked = await geolocation.requestPermissions();
+        if (!hasLocationPermission(asked)) return null;
+      }
     }
   }
   const position = await geolocation.getCurrentPosition({
@@ -90,14 +97,13 @@ export function createLocationResolver({
     try {
       if (typeof geolocation.checkPermissions === "function") {
         const checked = await geolocation.checkPermissions();
-        const state = checked?.location;
-        if (state === "denied") {
-          cache = null;
-          return null;
-        }
-        if (state !== "granted") {
+        if (!hasLocationPermission(checked)) {
+          if (checked?.location === "denied") {
+            cache = null;
+            return null;
+          }
           const asked = await geolocation.requestPermissions?.();
-          if (asked?.location !== "granted") {
+          if (!hasLocationPermission(asked)) {
             cache = null;
             return null;
           }
