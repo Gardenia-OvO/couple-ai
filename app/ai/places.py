@@ -156,10 +156,12 @@ def search_nearby_places(
     explicit_region = " ".join(str(region or "").split())
     target_place = Place(area=explicit_region) if explicit_region else place
     if target_place is None or not target_place.usable:
+        log.info("周边搜索跳过，缺少定位和区域")
         return _NO_PLACE
 
     key = map_ak() if ak is None else ak.strip()
     if not key:
+        log.warning("周边搜索跳过，未配置百度地图 AK")
         return _NO_KEY
 
     used_radius, radius_note = _parse_radius(radius)
@@ -181,6 +183,7 @@ def search_nearby_places(
         status = str(payload.get("status"))
         if not status.isdecimal() or len(status) > 5:
             return _GARBLED
+        log.warning("百度地点检索失败，状态码=%s", status)
         return _redact(
             f"地图没有完成这次搜索（status={status}）。不要编造附近的店。",
             key,
@@ -354,6 +357,8 @@ def _format_results(
     for item in ordered:
         if not isinstance(item, dict):
             continue
+        if with_distance and (distance := _meters(item)) is not None and distance > radius:
+            continue
         line = _format_one(len(rows) + 1, item, with_distance=with_distance)
         if line:
             rows.append(line)
@@ -363,7 +368,7 @@ def _format_results(
             break
 
     if place.has_gps:
-        where = f"按手机定位搜索「{keyword}」，半径 {radius} 米"
+        where = f"按手机定位搜索「{keyword}」，半径 {radius} 米（距离为直线距离，不代表步行路程）"
         if radius_note:
             where += f"（{radius_note}）"
     elif explicit_region:
@@ -382,16 +387,17 @@ def _format_results(
     return f"{where}，找到 {len(rows)} 处：\n" + "\n".join(rows) + f"\n{_FOOTER}"
 
 
-def _distance_key(item) -> int:
+def _meters(item) -> float | None:
     if not isinstance(item, dict):
-        return 10**12
+        return None
     detail = item.get("detail_info")
-    if not isinstance(detail, dict):
-        return 10**12
-    try:
-        return int(float(detail.get("distance")))
-    except (TypeError, ValueError, OverflowError):
-        return 10**12
+    distance = detail.get("distance") if isinstance(detail, dict) else None
+    return _coordinate(distance if distance is not None else item.get("distance"), 0, math.inf)
+
+
+def _distance_key(item) -> float:
+    distance = _meters(item)
+    return distance if distance is not None else math.inf
 
 
 def _plain(value) -> str:
@@ -418,7 +424,7 @@ def _place_card(item, nearby, ak):
         "name": _redact(_plain(item.get("name")), ak)[:100],
         "address": _redact(address, ak)[:180],
         "price": price if _coordinate(price, 0.01, 1000000) else "",
-        "distance": format_distance(detail.get("distance", item.get("distance"))) if nearby else "",
+        "distance": format_distance(_meters(item)) if nearby else "",
     }
     if lat is not None and lng is not None and (lat or lng):
         # 只有周边查询设置了 ret_coordtype=gcj02ll，区域查询沿用百度默认值。
@@ -441,9 +447,7 @@ def _format_one(index: int, item: dict, *, with_distance: bool) -> str | None:
         rating = "暂无评分"
     parts = [f"{index}. {name}", f"地址：{address}"]
     if with_distance:
-        distance = detail.get("distance")
-        if distance is None:
-            distance = item.get("distance")
+        distance = _meters(item)
         parts.append(f"距离：{format_distance(distance) or '未知'}")
     parts.append(f"评分：{rating}")
     price = _plain(detail.get("price"))

@@ -29,7 +29,7 @@ function dismissNotices() {
 }
 
 import { computed, nextTick, onMounted, ref, watch } from "vue";
-import { Geolocation } from "@capacitor/geolocation";
+import { deviceLocation } from "./deviceLocation.js";
 
 import { api, getApiBase, setApiBase, streamChat } from "./api.js";
 import { diagnose, createLocationResolver, needsLocation } from "./location.js";
@@ -116,7 +116,7 @@ const checking=ref(false), checkedText=ref("");
 async function testDevice(){
   checking.value=true;
   checkedText.value="请允许定位，最多等待 30 秒。";
-  try {checkedText.value=await diagnose(Geolocation);} finally {checking.value=false;}
+  try {checkedText.value=await diagnose(deviceLocation);} finally {checking.value=false;}
 }
 
 function editServer() {
@@ -502,7 +502,7 @@ async function send() {
   try {
     // 仅明确询问当前位置时读取定位。
     if (needsLocation(question)) tool.value = "location";
-    const place = await resolveLocation.read(Geolocation, question);
+    const place = await resolveLocation.read(deviceLocation, question);
     tool.value = "";
     await streamChat(
       space.value.id,

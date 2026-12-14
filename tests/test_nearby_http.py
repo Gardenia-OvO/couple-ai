@@ -231,3 +231,30 @@ def test_stream_searches_before_the_answer(client, demo, monkeypatch):
     assert seen[0]["location"] == f"{LAT:.6f},{LNG:.6f}"
     tool_message = next(m for m in model.calls[1] if isinstance(m, ToolMessage))
     assert "万达影城" in tool_message.content
+
+
+def test_food_prefetch_stream_keeps_original_history(client, demo, session, monkeypatch):
+    seen = install_map(monkeypatch, {"status": 0, "results": [poi("测试餐厅")]})
+    model = ScriptedChat(text("收到地图结果"))
+    use_model(monkeypatch, model)
+    question = "附近有什么好吃的？"
+    with client.stream(
+        "POST", f"/api/spaces/{demo['space_a']}/chat/stream",
+        json={"content": question, "latitude": LAT, "longitude": LNG},
+        headers=token_of(demo, "ming"),
+    ) as response:
+        assert response.status_code == 200
+        events = parse_frames("".join(response.iter_text()))
+    assert len(seen) == 1
+    assert events[0] == {"tool": "search_nearby"}
+    assert events[1]["places"][0]["name"] == "测试餐厅"
+    assert events[-1] == {"done": True}
+    assert saved(session) == [("user", question), ("assistant", "收到地图结果")]
+    assert AK not in model.calls[0][-1].content
+
+
+def test_no_food_prefetch_for_explicit_city(client, demo, monkeypatch):
+    seen = install_map(monkeypatch, {"status": 0, "results": []})
+    use_model(monkeypatch, ScriptedModel(AIMessage(content="请确认区域")))
+    assert post_chat(client, demo, "西湖附近有什么吃的？").status_code == 200
+    assert not seen

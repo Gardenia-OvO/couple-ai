@@ -19,3 +19,7 @@ def setup_logging() -> None:
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
     )
+    # 避免 HTTP 客户端的调试日志输出请求参数。
+    for name in ("httpx", "httpx2", "httpcore"):
+        logger = logging.getLogger(name)
+        logger.setLevel(max(logging.WARNING, logger.level))

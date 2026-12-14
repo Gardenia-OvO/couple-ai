@@ -278,3 +278,41 @@ test("明确询问本人的市区才定位，拒绝和其他问题不读取坐�
     assert.equal(needsLocation(query), false, query);
   }
 });
+
+test("网页不需要插件权限接口，每次读取都由浏览器重新确认权限", async () => {
+  let count = 0;
+  const geo = {
+    async getCurrentPosition() {
+      if (++count > 1) throw new Error("permission denied");
+      return HERE;
+    },
+  };
+  const resolver = createLocationResolver();
+  assert.ok(await resolver.read(geo, "附近公园"));
+  assert.equal(await resolver.read(geo, "附近公园"), null);
+});
+
+test("授权超时后不能继续在后台获取位置", async () => {
+  let finish;
+  const geo = plugin({ checkPermissions: () => new Promise(resolve => { finish = resolve; }) });
+  const resolver = createLocationResolver({ queryTimeoutMs: 20 });
+  assert.equal(await resolver.read(geo, "我在哪"), null);
+  finish({ location: "granted" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(geo.calls, []);
+});
+
+test("缓存按设备采样时间过期，清除后会重新读取", async () => {
+  let now = 5000;
+  const geo = plugin({ async getCurrentPosition() {
+    geo.calls.push("get");
+    return { ...HERE, timestamp: 4500 };
+  } });
+  const resolver = createLocationResolver({ cacheMs: 1000, now: () => now });
+  assert.ok(await resolver.read(geo, "附近公园"));
+  resolver.clear();
+  assert.ok(await resolver.read(geo, "附近公园"));
+  now += 600;
+  assert.equal(await resolver.read(geo, "附近公园"), null);
+  assert.deepEqual(geo.calls, ["check", "get", "check", "get", "check", "get"]);
+});
