@@ -16,11 +16,6 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
-    // Mac 调试签名不同，使用 -PareaPreview 并排安装，保留旧版数据。
-    if (project.hasProperty('areaPreview')) {
-        buildTypes.debug.applicationIdSuffix = ".area"
-        sourceSets.debug.res.srcDir 'src/areaPreview/res'
-    }
     buildTypes {
         release {
             minifyEnabled false
