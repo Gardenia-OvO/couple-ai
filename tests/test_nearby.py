@@ -446,3 +446,38 @@ def test_crashing_search_becomes_text(monkeypatch):
     tool_message = next(m.content for m in transcript if m.type == "tool")
     assert "执行失败" in tool_message
     assert "地图崩了" in tool_message
+
+def test_radius_and_order_match_in_text_and_cards():
+    record = Record({"status": 0, "results": [
+        poi("范围外", distance=501), poi("边界", distance=500),
+        {"name": "很近", "distance": 20}, poi("未知", distance="nan"),
+    ]})
+    cards = []
+    text = search_nearby_places("茶", place=gps(), radius=500, fetch=record, ak=AK, cards=cards)
+    assert record.calls[0]["radius_limit"] == "true"
+    assert "范围外" not in text and "直线距离" in text
+    assert text.index("很近") < text.index("边界")
+    assert [card["name"] for card in cards] == ["很近", "边界", "未知"]
+    assert cards[-1]["distance"] == ""
+
+
+def test_food_lookup_before_model(monkeypatch, caplog):
+    from langchain_core.messages import HumanMessage
+    from app.ai.agent import stream_tools
+
+    monkeypatch.setenv("BAIDU_MAP_AK", AK)
+    monkeypatch.setattr("app.ai.places.baidu_fetch", lambda params: {
+        "status": 0, "results": [poi("测试餐厅")]
+    })
+    caplog.set_level("INFO")
+    messages = [AIMessage(content="地图密钥没配"), HumanMessage(content="附近有什么吃的")]
+    model = FakeModel(AIMessage(content="测试餐厅"))
+    run_tools(messages, model=model, place=gps())
+    result = model.seen[0][1][-1]
+    assert isinstance(result, HumanMessage) and "测试餐厅" in result.content
+    assert messages[-1].content == "附近有什么吃的"
+    events = stream_tools(messages, model=model, place=gps())
+    assert next(events) == ("tool", "search_nearby")
+    kind, cards = next(events)
+    assert kind == "places" and cards[0]["name"] == "测试餐厅"
+    assert AK not in caplog.text and "测试餐厅" not in caplog.text

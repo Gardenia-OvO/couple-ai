@@ -25,10 +25,16 @@ from fastapi.responses import JSONResponse
 
 from pathlib import Path
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 
 # 必须在导入 app.* 之前执行 —
-load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+_env_path = Path(__file__).resolve().parents[1] / ".env"
+load_dotenv(_env_path)
+# 本机调试器可能注入空变量。生产环境尊重显式禁用。
+if not config.is_production() and not os.getenv("BAIDU_MAP_AK", "").strip():
+    _local_ak = (dotenv_values(_env_path).get("BAIDU_MAP_AK") or "").strip()
+    if _local_ak:
+        os.environ["BAIDU_MAP_AK"] = _local_ak
 
 
 from app.ai.embedding import warm_up
@@ -109,6 +115,7 @@ async def lifespan(app: FastAPI):
 
 # ① 先创建 app
 setup_logging()      # 必须在第一条业务日志之前，否则 INFO 会被默认级别吞掉
+log.info("百度地图 AK %s", "已加载" if os.getenv("BAIDU_MAP_AK", "").strip() else "未配置")
 app = FastAPI(title="Couple AI", version="0.2.0", lifespan=lifespan)
 
 

@@ -12,7 +12,7 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import AvatarCropper from "./AvatarCropper.vue";
 import BirthdaySelect from "./BirthdaySelect.vue";
 import { api } from "./api.js";
-import { Geolocation } from "@capacitor/geolocation";
+import { deviceLocation } from "./deviceLocation.js";
 import { currentCoords } from "./location.js";
 import {
   clampDay,
@@ -62,7 +62,7 @@ async function fillArea() {
   locating.value = true;
   locationHint.value = "";
   try {
-    const coords = await currentCoords(Geolocation, { timeoutMs: 30000 });
+    const coords = await currentCoords(deviceLocation, { timeoutMs: 30000 });
     if (version !== lookupVersion) return;
     if (!coords) {
       locationHint.value = "未取得位置，请检查权限或手动填写。";
