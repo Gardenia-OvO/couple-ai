@@ -14,12 +14,14 @@
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlmodel import Session
 from app.api.deps import current_user_id, get_secret
+from app.ai.places import AreaUnavailable, current_area_for, resolve_place
 
 from app.db import get_session
 from app.models import User
 from app.schemas import (
     ChangePasswordRequest,
     LoginRequest,
+    LocationRequest,
     RefreshRequest,
     RegisterRequest,
     RegisterResponse,
@@ -134,6 +136,22 @@ def me(
     if user is None:
         raise HTTPException(status_code=401, detail="登录已失效，请重新登录")
     return _user_out(user)
+
+
+@router.post("/me/location", summary="预览所在城市和区县，不修改资料")
+def preview_area(
+    payload: LocationRequest,
+    response: Response,
+    user: UserOut = Depends(me),
+) -> dict[str, str]:
+    place = resolve_place(latitude=payload.latitude, longitude=payload.longitude)
+    if not place.has_gps:
+        raise HTTPException(status_code=422, detail="无效的定位坐标")
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return {"area": current_area_for(place)}
+    except AreaUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
 
 
 @router.patch("/me", response_model=UserOut, summary="改个人资料")

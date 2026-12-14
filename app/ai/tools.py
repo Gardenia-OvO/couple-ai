@@ -112,6 +112,16 @@ def add_days(start: str, days: int) -> str:
 
 
 @tool
+def current_area() -> str:
+    """用户明确问自己现在在哪、在哪个城市或区县时调用，无需参数。
+
+    只用本轮设备定位。没有结果就说明无法确认，不用资料或历史位置猜测。
+    查附近的店直接用 search_nearby，无需先调用本工具。
+    """
+    return "没有获得本次定位，请检查设备定位权限。"
+
+
+@tool
 def search_nearby(keyword: str, radius: int = 3000, region: str = "") -> str:
     """按用户这一轮的位置，搜索附近的餐厅、景点、电影院等地点。
 
@@ -158,7 +168,7 @@ def propose_memory(
     return "这一轮没有把提议送出去。不要说已经记下了。"
 
 
-TOOLS = [today, days_between, add_days, search_nearby, propose_memory]
+TOOLS = [today, days_between, add_days, current_area, search_nearby, propose_memory]
 
 TOOLS_BY_NAME = {each.name: each for each in TOOLS}
 

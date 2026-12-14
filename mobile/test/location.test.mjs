@@ -269,3 +269,12 @@ test("退出后丢弃在途定位结果，下次查询重新定位", async () =>
   assert.deepEqual(await resolver.read(geo, "附近公园"), HERE.coords);
   assert.deepEqual(geo.calls, ["check", "get", "check", "get"]);
 });
+
+test("明确询问本人的市区才定位，拒绝和其他问题不读取坐标", () => {
+  for (const query of ["我现在在哪个城市？", "我在哪个县", "我们目前在哪个区县？"]) {
+    assert.equal(needsLocation(query), true, query);
+  }
+  for (const query of ["不要定位，我在哪个区？", "我在哪个页面改头像？", "她现在在哪个城市？"]) {
+    assert.equal(needsLocation(query), false, query);
+  }
+});

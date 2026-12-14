@@ -187,12 +187,18 @@ def _say_outing(system: str) -> str:
 def reply_to(messages) -> AIMessage:
     if messages and getattr(messages[-1], "type", "") == "tool":
         tool_text = messages[-1].content or ""
+        if messages[-1].tool_call_id == "stub-area":
+            return AIMessage(content=tool_text)
         # 工具说明里会写「不要说已经记下了」，不能靠这五个字判断是不是重复。
         if "这条已经记下了" in tool_text:
             return AIMessage(content="这件事先前就记过了，我不再重复记。")
         return AIMessage(content="这个我帮你记下来吧？点一下「记下」，就放进你们的共同记忆。")
 
     text = _last_human(messages)
+    if re.fullmatch(r"我(?:们)?(?:现在|目前|当前)?在哪(?:里|儿|个城市|个市|个区|个县|个区县)?[呢呀啊？?。]*", text.strip()):
+        return AIMessage(content="", tool_calls=[
+            {"name": "current_area", "args": {}, "id": "stub-area"}
+        ])
     if _should_propose(text):
         return AIMessage(
             content="",

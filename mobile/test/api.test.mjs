@@ -428,3 +428,13 @@ test("地点事件与助手正文分别交付", async () => {
   });
   assert.deepEqual(received, ["样例茶馆", "你好"]);
 });
+
+test("预览市区只发送经纬度，不提交资料", async () => {
+  store.set("token", "test-token");
+  await api.previewArea({ latitude: 30, longitude: 120, area: "旧资料", accuracy: 10 });
+  assert.equal(calls.length, 1);
+  assert.equal(last().url, "/api/auth/me/location");
+  assert.equal(last().method, "POST");
+  assert.equal(last().headers.Authorization, "Bearer test-token");
+  assert.deepEqual(JSON.parse(last().body), { latitude: 30, longitude: 120 });
+});

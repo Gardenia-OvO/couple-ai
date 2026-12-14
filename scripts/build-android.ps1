@@ -85,7 +85,7 @@ finally {
 $apk = Join-Path $androidDir "app\build\outputs\apk\debug\app-debug.apk"
 if (-not (Test-Path $apk)) { throw "没有产出 APK：$apk" }
 
-$out = Join-Path $root "CoupleAI-Android-1.0.apk"
+$out = Join-Path $root "CoupleAI-Android-1.3.0.apk"
 Copy-Item $apk $out -Force
 $size = (Get-Item $out).Length / 1MB
 $sha = (Get-FileHash $out -Algorithm SHA256).Hash

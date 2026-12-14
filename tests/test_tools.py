@@ -132,6 +132,7 @@ def test_tool_names_are_what_the_model_will_call():
         "today",
         "days_between",
         "add_days",
+        "current_area",
         "search_nearby",
         "propose_memory",
     }

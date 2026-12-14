@@ -7,14 +7,19 @@ android {
         applicationId "ai.couple.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode 4
+        versionName "1.3.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
+    }
+    // Mac 调试签名不同，使用 -PareaPreview 并排安装，保留旧版数据。
+    if (project.hasProperty('areaPreview')) {
+        buildTypes.debug.applicationIdSuffix = ".area"
+        sourceSets.debug.res.srcDir 'src/areaPreview/res'
     }
     buildTypes {
         release {

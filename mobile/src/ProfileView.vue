@@ -7,28 +7,13 @@
      手机号和所在城市只在本人资料里出现。空间资料页把昵称/头像/生日/爱好给伴侣看，
      但不会带手机号和城市——手机号是账号凭证，城市是定位被拒绝时的兜底。 -->
 <script setup>
-import { computed, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 
 import AvatarCropper from "./AvatarCropper.vue";
 import BirthdaySelect from "./BirthdaySelect.vue";
 import { api } from "./api.js";
 import { Geolocation } from "@capacitor/geolocation";
 import { currentCoords } from "./location.js";
-const areaLookupEnabled = import.meta.env.VITE_AREA_LOOKUP === "true";
-const locating=ref(false), locationHint=ref("");
-async function fillArea(){
-  locating.value=true;
-  locationHint.value="";
-  try {
-    const coords=await currentCoords(Geolocation,{timeoutMs:30000});
-    if(!coords){locationHint.value="未取得位置，请检查权限或手动填写。";return;}
-    const result=await api.previewArea(coords);
-    if(!result.area) throw new Error();
-    form.area=result.area;
-    locationHint.value="点击保存资料后生效。";
-  } catch(e){locationHint.value=e.status===503?e.message:"请检查后端地址和定位接口。";}
-  finally{locating.value=false;}
-}
 import {
   clampDay,
   composeBirthday,
@@ -59,6 +44,43 @@ const form = reactive({
 const password = reactive({ old: "", new: "", confirm: "" });
 
 const busy = ref(false);
+const areaLookupEnabled = import.meta.env.VITE_AREA_LOOKUP !== "false";
+const locating = ref(false);
+const locationHint = ref("");
+let lookupVersion = 0;
+
+function cancelLookup() {
+  lookupVersion++;
+  locating.value = false;
+  locationHint.value = "";
+}
+onBeforeUnmount(cancelLookup);
+watch(() => props.me?.id, cancelLookup);
+
+async function fillArea() {
+  const version = ++lookupVersion;
+  locating.value = true;
+  locationHint.value = "";
+  try {
+    const coords = await currentCoords(Geolocation, { timeoutMs: 30000 });
+    if (version !== lookupVersion) return;
+    if (!coords) {
+      locationHint.value = "未取得位置，请检查权限或手动填写。";
+      return;
+    }
+    const result = await api.previewArea(coords);
+    if (version !== lookupVersion) return;
+    if (!result?.area) throw new Error();
+    form.area = result.area;
+    locationHint.value = "点击保存资料后生效。";
+  } catch (error) {
+    if (version !== lookupVersion) return;
+    locationHint.value = error.status === 503 ? error.message : "暂时无法查询市区，请手动填写。";
+  } finally {
+    if (version === lookupVersion) locating.value = false;
+  }
+}
+
 const saving = ref(false);
 const error = ref("");
 const notice = ref("");
@@ -496,7 +518,7 @@ async function changePassword() {
 
       <div v-if="areaLookupEnabled" class="avatar-actions">
         <button type="button" class="line tiny" :disabled="locating || saving" @click="fillArea">{{ locating ? "正在定位…" : "定位并填入市区" }}</button>
-        <small role="status">{{ locationHint || "通过后端向百度地图查询市区，不保存坐标。" }}</small>
+        <small role="status">{{ locationHint || "点击后将坐标发至后端和百度地图，仅用于查询市区。" }}</small>
       </div>
       <p v-if="error" class="error">{{ error }}</p>
       <p v-if="notice" class="notice">{{ notice }}</p>

@@ -1,34 +1,25 @@
-"""定位和周边地点搜索。
+"""用百度地点检索查周边，用逆地理编码识别所在市区。
 
-选百度地图开放平台的地点检索（`place/v2/search`），不选高德，原因就一条：
-手机定位（Capacitor / 浏览器）给的是 **WGS84**（GPS）。百度这个接口有
-`coord_type=1`，可以直接声明「我传的是 GPS」，不用再转一遍坐标系。
-高德周边搜索吃的是 GCJ-02，直接把 GPS 塞进去会在国内偏出几十到几百米，
-要么多一次坐标转换，要么推荐的店就在路对面。
-
-同一个接口还有行政区划检索（`region`）：定位被拒绝时，用资料里填的
-城市/区域查，不用再接第二个服务。
-
-两条和日期工具一样的铁律：
-
-1. **没有密钥、服务报错、网络失败，都变成一句模型能读的话。** 不能让
-   一次地图故障变成整个聊天 500。
-2. **密钥只从环境变量 `BAIDU_MAP_AK` 读。** 工具结果和日志里都不许出现它
-   ——httpx 的异常文本常常带着完整 URL，所以失败时只记异常类型。
+设备坐标采用 WGS84。只在有本轮定位时查询所在市区，资料里的城市仅用来检索。
+服务端 AK 只从环境读取，日志和模型均不接收原始请求 URL。
 """
 
+import json
 import logging
 import math
 import os
 from dataclasses import dataclass
+from http.client import HTTPSConnection
+from urllib.parse import urlencode
 
 log = logging.getLogger(__name__)
 
-BAIDU_PLACE_URL = "https://api.map.baidu.com/place/v2/search"
+BAIDU_HOST = "api.map.baidu.com"
+PLACE_PATH = "/place/v2/search"
+REVERSE_PATH = "/reverse_geocoding/v3/"
 ENV_AK = "BAIDU_MAP_AK"
 
-# 百度圆形检索的半径单位是米。3000 够覆盖「附近吃饭 / 看电影」，
-# 上限 50000 是这个接口文档里的最大半径。
+# 周边检索的半径单位是米，默认 3 公里，应用内最多允许 50 公里。
 DEFAULT_RADIUS = 3000
 MIN_RADIUS = 100
 MAX_RADIUS = 50000
@@ -76,6 +67,11 @@ class Place:
         return self.latitude is not None and self.longitude is not None
 
     @property
+    def location(self) -> str:
+        """两个百度接口都要纬度在前。仅在 has_gps 时调用。"""
+        return f"{self.latitude:.6f},{self.longitude:.6f}"
+
+    @property
     def usable(self) -> bool:
         return self.has_gps or bool(self.area)
 
@@ -109,17 +105,18 @@ def place_section(place: Place) -> str:
         lines = [
             PLACE_SECTION_TITLE,
             "来源：手机定位。坐标由系统保管，不要向用户复述经纬度。",
+            "用户明确问自己在哪时调用 current_area，只回答本轮查到的城市和区县。",
         ]
         if place.area:
             lines.append(
-                f"资料里填写的城市/区域是「{place.area}」，回答里可以用这个称呼；"
+                f"资料里填写的城市/区域是「{place.area}」，不能据此推断当前位置；"
                 "搜索以手机定位为准。"
             )
     else:
         lines = [
             PLACE_SECTION_TITLE,
             f"没有手机定位。按资料里填写的「{place.area}」检索，"
-            "这是城市/区域范围，不是离用户多少米。"
+            "这是城市/区域范围，不是离用户多少米，也不能当作用户当前所在位置。"
             "回答里要说明是按这个范围查的，不要说成步行距离。",
         ]
     lines.append(
@@ -180,10 +177,12 @@ def search_nearby_places(
         return _redact(_GARBLED, key)
 
     if str(payload.get("status")) != "0":
-        detail = _public_message(payload, key)
-        suffix = f"，{detail}" if detail else ""
+        # 不转发第三方错误原文，可能包含完整请求、IP 或定位。
+        status = str(payload.get("status"))
+        if not status.isdecimal() or len(status) > 5:
+            return _GARBLED
         return _redact(
-            f"地图没有完成这次搜索（status={payload.get('status')}{suffix}）。不要编造附近的店。",
+            f"地图没有完成这次搜索（status={status}）。不要编造附近的店。",
             key,
         )
 
@@ -203,19 +202,60 @@ def search_nearby_places(
     return _redact(lines, key)
 
 
+def _baidu_get(path: str, params: dict) -> dict:
+    """固定域名、直连、禁止重定向。避免 httpx 的 INFO 日志输出带 AK 和位置的 URL。"""
+    connection = HTTPSConnection(BAIDU_HOST, timeout=TIMEOUT_SECONDS)
+    try:
+        connection.request("GET", f"{path}?{urlencode(params)}")
+        with connection.getresponse() as response:
+            if response.status != 200:
+                raise OSError(f"HTTP {response.status}")
+            return json.loads(response.read())
+    finally:
+        connection.close()
+
+
 def baidu_fetch(params: dict) -> dict:
-    """真的去请求百度。`trust_env=False`：不走本机代理。
+    return _baidu_get(PLACE_PATH, params)
 
-    百度是国内接口。本机 `NO_PROXY` 里如果有 `[::1]`，httpx 会在**建客户端**
-    时抛 `InvalidURL`，和地图无关——DeepSeek 那条已经踩过。这里直接不读
-    环境代理，省掉这一类故障。
-    """
-    import httpx
 
-    with httpx.Client(timeout=TIMEOUT_SECONDS, trust_env=False) as client:
-        response = client.get(BAIDU_PLACE_URL, params=params)
-        response.raise_for_status()
-        return response.json()
+class AreaUnavailable(Exception):
+    """只包含可以直接显示给用户的提示。"""
+
+
+def current_area_for(place: Place | None) -> str:
+    """按本次设备坐标查市、区县。资料城市不能证明人当前在哪。"""
+    if not place or not place.has_gps:
+        raise AreaUnavailable("没有获得本次定位，请检查设备定位权限。")
+    key = map_ak()
+    if not key:
+        raise AreaUnavailable("服务器尚未配置百度地图服务。")
+    try:
+        payload = _baidu_get(REVERSE_PATH, {
+            "ak": key, "output": "json", "location": place.location,
+            "coordtype": "wgs84ll", "extensions_poi": "0",
+        })
+    except Exception as exc:
+        log.warning("百度逆地理编码未完成（%s）", type(exc).__name__)
+        raise AreaUnavailable("暂时连不上百度地图，请稍后再试。") from None
+
+    status = str(payload.get("status")) if isinstance(payload, dict) else ""
+    if status != "0":
+        if status.isdecimal() and len(status) <= 5:
+            log.warning("百度逆地理编码被拒绝（status=%s）", status)
+        raise AreaUnavailable("百度地图暂时无法解析位置，请检查逆地理编码服务权限。")
+    result = payload.get("result")
+    address = result.get("addressComponent") if isinstance(result, dict) else None
+    if isinstance(address, dict):
+        parts = []
+        for field in ("city", "district"):
+            value = address.get(field)
+            if isinstance(value, str) and value.strip() and value.strip() not in parts:
+                parts.append(value.strip())
+        area = "".join(parts)
+        if 0 < len(area) <= 40 and key not in area and area.isprintable():
+            return area
+    raise AreaUnavailable("没有识别到所在市区，可以手动填写。")
 
 
 # ── 纯函数：组请求、把响应收成文本 ────────────────────────────────
@@ -252,8 +292,7 @@ def _parse_radius(value) -> tuple[int, str]:
 def _build_params(keyword: str, place: Place, radius: int) -> dict:
     """组查询参数，**不含密钥**。密钥在真正发出去之前再放进去。
 
-    `location` 是「纬度,经度」。手机和高德都是「经度,纬度」，这里写反了
-    就会把杭州搜到海里。`coord_type=1` 声明这是 WGS84。
+    `location` 是「纬度,经度」，`coord_type=1` 声明这是 WGS84。
     """
     params = {
         "query": keyword,
@@ -263,9 +302,9 @@ def _build_params(keyword: str, place: Place, radius: int) -> dict:
         "page_num": "0",
     }
     if place.has_gps:
-        params["location"] = f"{place.latitude:.6f},{place.longitude:.6f}"
+        params["location"] = place.location
+        params["radius_limit"] = "true"
         params["radius"] = str(radius)
-        params["radius_limit"] = "true"  # 百度默认允许召回半径外的地点。
         params["coord_type"] = "1"
         params["ret_coordtype"] = "gcj02ll"
         params["filter"] = "sort_name:distance|sort_rule:1"
@@ -273,13 +312,6 @@ def _build_params(keyword: str, place: Place, radius: int) -> dict:
         params["region"] = place.area
         params["city_limit"] = "true"
     return params
-
-
-def _public_message(payload: dict, ak: str) -> str:
-    message = str(payload.get("message") or "").replace("\n", " ").strip()
-    if ak and message:
-        message = message.replace(ak, "***")
-    return message[:80]
 
 
 def _redact(text: str, ak: str) -> str:

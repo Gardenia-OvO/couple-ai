@@ -31,7 +31,7 @@ import time
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
 from app.ai.chat import get_model
-from app.ai.places import search_nearby_places
+from app.ai.places import AreaUnavailable, current_area_for, search_nearby_places
 from app.ai.tools import TOOLS, TOOLS_BY_NAME
 from app.metrics import log_event
 
@@ -94,6 +94,12 @@ def _run_one(call: dict, *, place=None, propose=None, cards=None) -> str:
             except Exception as exc:  # noqa: BLE001 —— 提议失败不该变成 500
                 content = f"提议失败：{exc}。不要说已经记下了。"
                 ok = False
+    elif name == "current_area":
+        try:
+            content = f"根据本次手机定位，你大约在{current_area_for(place)}。"
+        except AreaUnavailable as exc:
+            content = str(exc)
+            ok = False
     elif name == "search_nearby":
         try:
             content = search_nearby_places(
@@ -163,8 +169,8 @@ def run_tools(
     `max_rounds` 只为测试留口子：改成 1 就能在两次调用内验证「额度用完怎么收口」，
     不必等真模型磨三轮。
 
-    `place` 是这一轮的位置（手机定位或资料里的城市）。只有 `search_nearby`
-    会用到它；不传就等于「没有位置」，工具会返回一句让模型去告诉用户的说明。
+    `place` 是这一轮的位置（手机定位或资料里的城市）。供 current_area 和 search_nearby 使用。
+    不传就等于「没有位置」，工具会返回一句让模型去告诉用户的说明。
     """
     llm = model if model is not None else get_model()
     bound = llm.bind_tools(TOOLS)

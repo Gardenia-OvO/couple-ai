@@ -2,7 +2,14 @@
 
 from datetime import datetime
 
+from pydantic import StrictFloat
 from sqlmodel import SQLModel
+
+
+class LocationRequest(SQLModel):
+    """设备的 WGS84 坐标，仅用于本次所在区域查询。"""
+    latitude: StrictFloat
+    longitude: StrictFloat
 
 
 class ChatRequest(SQLModel):
