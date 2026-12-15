@@ -41,7 +41,9 @@ function saveSession(data) {
 }
 
 /** 本地清干净。服务端那条 refresh token 由 logout() 负责作废。 */
+let sessionVersion = 0;
 export function clearSession() {
+  sessionVersion++;
   localStorage.removeItem("token");
   localStorage.removeItem("refreshToken");
 }
@@ -65,11 +67,14 @@ async function refreshSession() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ refresh_token: raw }),
     });
+    if (raw !== refreshToken()) return false;
     if (!response.ok) {
       clearSession();
       return false;
     }
-    saveSession(await response.json());
+    const data = await response.json();
+    if (raw !== refreshToken()) return false;
+    saveSession(data);
     return true;
   } catch {
     // 网络问题不清 token：可能只是暂时没网，清掉反而要多登一次
@@ -85,6 +90,7 @@ async function refreshSession() {
  * 而它没有「更上一层」的东西可以续了。
  */
 async function request(path, { method = "GET", body, auth = true, retried = false } = {}) {
+  const version = sessionVersion;
   const headers = { "Content-Type": "application/json" };
   if (auth && token()) headers.Authorization = `Bearer ${token()}`;
 
@@ -94,7 +100,8 @@ async function request(path, { method = "GET", body, auth = true, retried = fals
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 
-  if (response.status === 401 && auth && !retried && (await refreshSession())) {
+  if (auth && version !== sessionVersion) throw Error("登录状态已变化");
+  if (response.status === 401 && auth && !retried && (await refreshSession()) && version === sessionVersion) {
     return request(path, { method, body, auth, retried: true });
   }
 
@@ -134,6 +141,7 @@ export const api = {
     });
     // 一对凭证都要存：access 2 小时，refresh 30 天且可撤销。
     // 只存 access 就退回「过期必须重登」，等于这笔债没还。
+    sessionVersion++;
     saveSession(data);
     return data.token;
   },
@@ -321,6 +329,7 @@ export async function streamChat(spaceId, content, handlers, conversationId = nu
     body.latitude = place.latitude;
     body.longitude = place.longitude;
   }
+  const version = sessionVersion;
   const payload = JSON.stringify(body);
 
   const send = () =>
@@ -337,7 +346,7 @@ export async function streamChat(spaceId, content, handlers, conversationId = nu
 
   // access token 过期（2 小时）：续一次再发。这一步必须在**开流之前**做，
   // 因为一旦 200 发出去、开始吐帧，就没法再改状态码去走刷新流程了。
-  if (response.status === 401 && (await refreshSession())) {
+  if (response.status === 401 && version === sessionVersion && (await refreshSession()) && version === sessionVersion) {
     response = await send();
   }
 

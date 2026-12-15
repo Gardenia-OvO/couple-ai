@@ -7,6 +7,7 @@
 3. 记忆和位置会同时出现在递给模型的提示词里，越权的人两者都碰不到。
 """
 
+import pytest
 from langchain_core.messages import AIMessage, ToolMessage
 from sqlmodel import select
 
@@ -233,11 +234,15 @@ def test_stream_searches_before_the_answer(client, demo, monkeypatch):
     assert "万达影城" in tool_message.content
 
 
-def test_food_prefetch_stream_keeps_original_history(client, demo, session, monkeypatch):
+@pytest.mark.parametrize("question,keyword", [
+    ("附近有什么好吃的？", "餐厅"),
+    ("今晚吃什么？", "餐厅"),
+    ("帮我推荐一家咖啡厅", "咖啡馆"),
+])
+def test_food_prefetch_stream_keeps_original_history(client, demo, session, monkeypatch, question, keyword):
     seen = install_map(monkeypatch, {"status": 0, "results": [poi("测试餐厅")]})
     model = ScriptedChat(text("收到地图结果"))
     use_model(monkeypatch, model)
-    question = "附近有什么好吃的？"
     with client.stream(
         "POST", f"/api/spaces/{demo['space_a']}/chat/stream",
         json={"content": question, "latitude": LAT, "longitude": LNG},
@@ -246,6 +251,7 @@ def test_food_prefetch_stream_keeps_original_history(client, demo, session, monk
         assert response.status_code == 200
         events = parse_frames("".join(response.iter_text()))
     assert len(seen) == 1
+    assert seen[0]["query"] == keyword
     assert events[0] == {"tool": "search_nearby"}
     assert events[1]["places"][0]["name"] == "测试餐厅"
     assert events[-1] == {"done": True}
