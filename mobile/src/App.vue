@@ -32,7 +32,7 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { deviceLocation } from "./deviceLocation.js";
 
 import { api, getApiBase, setApiBase, streamChat } from "./api.js";
-import { diagnose, createLocationResolver, needsLocation } from "./location.js";
+import { diagnose, createLocationResolver, allowLocation } from "./location.js";
 import { renderMarkdown } from "./markdown.js";
 import { shortDate, toolStatus } from "./labels.js";
 import PlaceCards from "./PlaceCards.vue";
@@ -280,16 +280,20 @@ async function loadSpaceContext() {
     return;
   }
   // 花名册要每次都拉：两个人可能刚加进来，也可能有一个被移出
-  [conversations.value, members.value] = await Promise.all([
+  const version = contextVersion;
+  const result = await Promise.all([
     api.conversations(space.value.id),
     api.members(space.value.id),
   ]);
+  if (version === contextVersion) [conversations.value, members.value] = result;
 }
 
 /** 发完一轮只刷新侧边栏的会话列表（标题和排序都变了），不动消息 */
 async function refreshConversations() {
   if (!space.value) return;
-  conversations.value = await api.conversations(space.value.id);
+  const version = contextVersion;
+  const list = await api.conversations(space.value.id);
+  if (version === contextVersion) conversations.value = list;
 }
 
 async function refreshProposals() {
@@ -298,7 +302,9 @@ async function refreshProposals() {
     return;
   }
   try {
-    pendingProposals.value = await api.proposals(space.value.id);
+    const version = contextVersion;
+    const list = await api.proposals(space.value.id);
+    if (version === contextVersion) pendingProposals.value = list;
   } catch {
     // 提议列表失败不该挡住聊天
   }
@@ -336,7 +342,9 @@ async function enterSpace(next) {
     page.value = "chat";
     return;
   }
+  const version = contextVersion;
   await loadSpaceContext();
+  if (version !== contextVersion) return;
   beginNewConversation();
   await refreshProposals();
 }
@@ -371,7 +379,9 @@ async function openConversation(id) {
   page.value = "chat";
   sidebarOpen.value = false;
   try {
+    const version = contextVersion;
     const firstPage = await api.messages(next, 50, 0);
+    if (version !== contextVersion || next !== conversationId.value) return;
     messages.value = firstPage.items.map(toBubble);
     hasMore.value = firstPage.has_more;
   } catch (e) {
@@ -385,12 +395,13 @@ async function openConversation(id) {
  * 必须显式带上 conversation_id 去开流：不带的话后端会按「最近活跃」找，
  * 而用户刚打开 App 想要的是一个全新的会话，不是上次那个。
  */
-async function ensureConversation() {
+async function ensureConversation(active) {
   if (conversationId.value) return conversationId.value;
   const created = await api.createConversation(space.value.id);
   // 不把它插进 conversations：这条会话现在还没有任何消息，侧边栏历史里
   // 不该出现一条空条目。等第一轮成功落库后 refreshConversations() 会把它带回来；
   // 如果这一轮失败，它就永远不出现（后端也过滤「没有消息的会话」）。
+  if (!active()) return null;
   conversationId.value = created.id;
   return created.id;
 }
@@ -407,9 +418,11 @@ async function openPage(next) {
     }
   }
   if (next === "space" && space.value) {
+    const version = contextVersion;
     try {
       const profile = await api.spaceProfile(space.value.id);
       await loadSpaceContext();
+      if (version !== contextVersion) return;
       space.value = profile;
       spaces.value = spaces.value.map((one) => (one.id === profile.id ? profile : one));
     } catch (e) {
@@ -459,7 +472,10 @@ async function loadOlder() {
   loadingOlder.value = true;
   error.value = "";
   try {
-    const older = await api.messages(conversationId.value, 50, messages.value.length);
+    const version = contextVersion;
+    const id = conversationId.value;
+    const older = await api.messages(id, 50, messages.value.length);
+    if (version !== contextVersion || id !== conversationId.value) return;
     messages.value = [...older.items.map(toBubble), ...messages.value];
     hasMore.value = older.has_more;
   } catch (e) {
@@ -469,10 +485,59 @@ async function loadOlder() {
   }
 }
 
+import { parseReminder, scheduleOnce, clearOtherReminders } from "./once.js";
+let contextVersion = 0;
+const onceDialog = ref(null);
+const draft = ref(null);
+const onceStatus = ref("");
+const onceError = ref("");
+const savingOnce = ref(false);
+
+async function editReminder(value = { body: "", time: "" }) {
+  draft.value = value;
+  onceError.value = "";
+  onceStatus.value = "";
+  await nextTick();
+  onceDialog.value?.showModal();
+}
+async function confirmOnce() {
+  if (savingOnce.value) return;
+  const key = dateKey.value;
+  const version = contextVersion;
+  const item = draft.value;
+  savingOnce.value = true;
+  try {
+    await scheduleOnce(LocalNotifications, item, () => key && version === contextVersion && key === dateKey.value, key);
+    if (version !== contextVersion || !draft.value) return;
+    onceStatus.value = "本机已安排提醒 · " + item.time.replace("T", " ");
+    if (item.fromChat) input.value = "";
+    onceDialog.value.close();
+    draft.value = null;
+  } catch (e) {
+    if (version === contextVersion) onceError.value = e.message || "提醒创建失败，请检查通知权限。";
+  } finally {
+    savingOnce.value = false;
+  }
+}
+
 async function send() {
   const question = input.value.trim();
   if (!question || busy.value || !space.value) return;
+  onceStatus.value = "";
+  const reminder = parseReminder(question);
+  if (reminder) {
+    if (!nativeDates) {
+      error.value = "创建本机提醒需要使用支持系统通知的手机 App。";
+      return;
+    }
+    error.value = "";
+    return editReminder({ ...reminder, fromChat: true });
+  }
 
+  const version = contextVersion;
+  const active = () => version === contextVersion;
+  const locate = allowLocation(question, () =>
+    window.confirm("本次要把设备位置发给后端并通过百度地图找店吗？取消后不读取定位，仍可按资料中的区域搜索。"));
   input.value = "";
   error.value = "";
   tool.value = "";
@@ -483,8 +548,10 @@ async function send() {
   // 没建成会话却先把「我说的」画上去，用户会以为消息发出去了。
   let target = null;
   try {
-    target = await ensureConversation();
+    target = await ensureConversation(active);
+    if (!active()) return;
   } catch (e) {
+    if (!active()) return;
     error.value = e.message || "没能创建会话，检查一下网络";
     busy.value = false;
     return;
@@ -500,32 +567,38 @@ async function send() {
   const index = messages.value.length - 1;
 
   try {
-    // 仅明确询问当前位置时读取定位。
-    if (needsLocation(question)) tool.value = "location";
-    const place = await resolveLocation.read(deviceLocation, question);
+    // 当前位置或本地找店请求才读取定位。
+    if (locate) tool.value = "location";
+    const place = locate ? await resolveLocation.read(deviceLocation, question) : null;
+    if (!active()) return;
     tool.value = "";
     await streamChat(
       space.value.id,
       question,
       {
         onDelta: (text) => {
+          if (!active()) return;
           tool.value = "";
           messages.value[index].content += text;
         },
         onTool: (name) => {
+          if (!active()) return;
           tool.value = name;
         },
         onPlaces: (places) => {
+          if (!active()) return;
           const reply = messages.value[index];
           reply.places = mergePlaces(reply.places, places);
         },
         onProposal: (proposal) => {
+          if (!active()) return;
           tool.value = "";
           if (!pendingProposals.value.some((one) => one.id === proposal.id)) {
             pendingProposals.value = [...pendingProposals.value, proposal];
           }
         },
         onPing: () => {
+          if (!active()) return;
           pings.value += 1;
         },
       },
@@ -534,6 +607,7 @@ async function send() {
       target,
       place,
     );
+    if (!active()) return;
     messages.value[index].streaming = false;
     // 只刷侧边栏：标题会被第一句话替换，排序也会变。
     // 不再整页重拉消息——流式已经把它们显示对了，重拉只会让画面闪一下。
@@ -543,6 +617,7 @@ async function send() {
       // 侧边栏晚一拍更新不影响这轮对话
     }
   } catch (e) {
+    if (!active()) return;
     messages.value[index].streaming = false;
 
     if (e.serverSide) {
@@ -554,11 +629,13 @@ async function send() {
       // 网络断 / 连接被掐：服务端**还在后台把这一轮跑完并落库**。
       // 所以气泡不撤，只把状态说清楚，然后过一会儿去问后端要结果。
       error.value = "连接断了，这一轮还在后台生成…";
-      recoverTurn(question);
+      recoverTurn(question, active);
     }
   } finally {
-    busy.value = false;
-    tool.value = "";
+    if (active()) {
+      busy.value = false;
+      tool.value = "";
+    }
   }
 }
 
@@ -570,12 +647,13 @@ async function send() {
  * **这个问题后面有没有跟一条回答**，而不是「最后一条是不是 assistant」
  * ——后者在上一轮已经答完时会立刻误判成功。
  */
-async function recoverTurn(question) {
+async function recoverTurn(question, active) {
   for (let attempt = 0; attempt < 5; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 1500));
-    if (!conversationId.value) return;
+    if (!active() || !conversationId.value) return;
     try {
       await openConversation(conversationId.value);
+      if (!active()) return;
       const answered = messages.value.some(
         (message, position) =>
           message.role === "user" &&
@@ -603,7 +681,8 @@ async function signOut() {
   // 先让后端作废 refresh token，再清界面。顺序反了就拿不到那条 token 了，
   // 它会在服务端活到 30 天后——「退出登录」就成了一句空话。
   resolveLocation.clear();
-  await api.logout();
+  const signedOut = api.logout();
+  password.value = "";
   token.value = "";
   space.value = null;
   spaces.value = [];
@@ -617,6 +696,7 @@ async function signOut() {
   messages.value = [];
   pendingProposals.value = [];
   registerPhone.value = "";
+  await signedOut;
 }
 
 function scrollToBottom() {
@@ -676,7 +756,28 @@ async function toggleDates() {
     requesting.value = false;
   }
 }
+function reconcileOnce(key) {
+  if (!nativeDates) return;
+  clearOtherReminders(LocalNotifications, key).catch(() => {
+    error.value = "无法核对旧提醒，请检查手机通知设置。";
+  });
+}
 watch(dateKey, key => {
+  contextVersion++;
+  messages.value = [];
+  conversations.value = [];
+  conversationId.value = null;
+  pendingProposals.value = [];
+  hasMore.value = false;
+  resolveLocation.clear();
+  input.value = "";
+  busy.value = false;
+  tool.value = "";
+  onceError.value = "";
+  reconcileOnce(key);
+  onceDialog.value?.close();
+  draft.value = null;
+  onceStatus.value = "";
   alertsOn.value = false;
   alertStatus.value = "";
   try { alertsOn.value = Boolean(key && reminderStorage?.getItem(key) === "1"); }
@@ -688,7 +789,7 @@ function resumeDates() {
   if (!document.hidden) syncDates();
 }
 onMounted(() => {
-  if (!token.value) syncDates();
+  if (!token.value) { syncDates(); reconcileOnce(""); }
   document.addEventListener("visibilitychange", resumeDates);
 });
 onUnmounted(() => document.removeEventListener("visibilitychange", resumeDates));
@@ -707,6 +808,7 @@ onMounted(async () => {
     // 「每次进入应用默认打开新会话」：这里只选空间、拉历史列表，
     // **不自动打开最近一个会话**。历史在侧边栏，点哪条才进哪条。
     await enterSpace(spaces.value[0] ?? null);
+    if (!dateKey.value) reconcileOnce("");
   } catch {
     signOut();
   }
@@ -937,7 +1039,20 @@ onMounted(async () => {
       <p v-if="pings" class="status faint">心跳 ×{{ pings }}</p>
       <p v-if="error" class="error">{{ error }}</p>
 
+      <p v-if="onceStatus" role="status" class="status">{{ onceStatus }}</p>
+      <dialog ref="onceDialog" class="once" @cancel="savingOnce && $event.preventDefault()">
+        <form v-if="draft" @submit.prevent="confirmOnce">
+          <strong>本机提醒</strong>
+          <label>提醒时间<input type="datetime-local" required v-model="draft.time" :disabled="savingOnce" /></label>
+          <label>提醒内容<input required v-model="draft.body" maxlength="150" :disabled="savingOnce" /></label>
+          <small>仅在本机提醒一次。退出账号或切换空间会取消提醒。内容可能显示在锁屏上，系统可能延迟送达。</small>
+          <p v-if="onceError" role="alert">{{ onceError }}</p>
+          <div><button class="older" type="button" :disabled="savingOnce" @click="onceDialog.close()">取消</button>
+          <button class="send" :disabled="savingOnce">确认创建</button></div>
+        </form>
+      </dialog>
       <div class="composer">
+        <button v-if="nativeDates" class="older" :disabled="busy" @click="editReminder()">提醒</button>
         <input v-model="input" placeholder="说点什么…" :disabled="busy" @keyup.enter="send" />
         <button class="send" :disabled="busy || !input.trim()" @click="send">
           {{ busy ? "…" : "发送" }}
@@ -1372,7 +1487,7 @@ button:disabled { opacity: .4; }
   padding-top: 10px;
   border-top: 1px solid var(--line);
 }
-.composer input { flex: 1; border-bottom: none; padding: 10px 2px; }
+.composer input { min-width: 0; flex: 1; border-bottom: none; padding: 10px 2px; }
 .send {
   flex: none;
   padding: 9px 16px;
@@ -1425,4 +1540,13 @@ button:disabled { opacity: .4; }
 .proposal-content { margin: 6px 0 0; font-size: 15px; }
 .proposal-actions { display: flex; gap: 8px; margin-top: 8px; }
 .proposal-actions .send, .proposal-actions .older { width: auto; padding: 8px 16px; }
+</style>
+
+<style scoped>
+.once { border: none; border-radius: 18px; width: min(88vw, 380px); margin: auto; padding: 20px; }
+.once::backdrop { background: #17132966; }
+.once form, .once label { display: grid; gap: 12px; min-width: 0; }
+.once input { width: 100%; min-width: 0; box-sizing: border-box; padding: 10px; }
+.once form div { display: flex; justify-content: space-between; }
+.once small { color: #625967; }
 </style>

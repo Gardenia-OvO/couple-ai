@@ -438,3 +438,18 @@ test("预览市区只发送经纬度，不提交资料", async () => {
   assert.equal(last().headers.Authorization, "Bearer test-token");
   assert.deepEqual(JSON.parse(last().body), { latitude: 30, longitude: 120 });
 });
+
+test("切换账号后，旧会话的 401 不可用新凭证重发带定位的消息", async () => {
+  store.set("token", "old");
+  store.set("refreshToken", "old-refresh");
+  const urls = [];
+  globalThis.fetch = async url => {
+    urls.push(url);
+    if (url.endsWith("/login")) return reply({ token:"new", refresh_token:"fresh" });
+    await api.login("another", "test");
+    return reply({}, 401);
+  };
+  await assert.rejects(streamChat(7, "附近公园", {}, null, { latitude:30, longitude:120 }));
+  assert.deepEqual(urls, ["/api/spaces/7/chat/stream", "/api/auth/login"]);
+  assert.equal(store.get("token"), "new");
+});

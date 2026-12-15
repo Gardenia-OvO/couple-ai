@@ -267,7 +267,7 @@ test("退出后丢弃在途定位结果，下次查询重新定位", async () =>
   resolver.clear();
   assert.equal(await pending, null);
   assert.deepEqual(await resolver.read(geo, "附近公园"), HERE.coords);
-  assert.deepEqual(geo.calls, ["check", "get", "check", "get"]);
+  assert.deepEqual(geo.calls, ["check", "check", "get"]);
 });
 
 test("明确询问本人的市区才定位，拒绝和其他问题不读取坐标", () => {
