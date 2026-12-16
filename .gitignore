@@ -30,3 +30,6 @@ mobile/android/capacitor-cordova-android-plugins/build/
 
 # iOS 构建产物（未签名的 .ipa，装不上，只用于签名/留档）
 build-ios/
+
+/Couple_AI_项目企划书.docx
+/工作日志/
