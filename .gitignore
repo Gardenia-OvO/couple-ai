@@ -39,3 +39,6 @@ build-ios/
 !.env.example
 .tmp/
 mobile/package-lock.json
+
+/Couple_AI_项目企划书.docx
+/工作日志/
