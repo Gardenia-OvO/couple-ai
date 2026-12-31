@@ -15,7 +15,7 @@ from tests.helpers import make_stream
 
 
 def remember(session, demo, *, space: str = "space_a", content: str = "我不吃香菜", category: str = "饮食"):
-    memory = Memory(space_id=demo[space], content=content, category=category, created_by=demo["hong"])
+    memory = Memory(visibility="shared", space_id=demo[space], content=content, category=category, created_by=demo["hong"])
     session.add(memory)
     session.commit()
     return memory

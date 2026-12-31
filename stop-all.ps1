@@ -4,6 +4,6 @@ foreach ($port in 5173,8000) {
         Stop-Process -InputObject $_ -Force -ErrorAction Stop
         $_.WaitForExit(5000) | Out-Null
         if (!$_.HasExited) { throw "Timeout stopping $port" }
-        Write-Host "Stopped CoupleAI on $port"
+        Write-Host "Stopped InSync on $port"
     }
 }

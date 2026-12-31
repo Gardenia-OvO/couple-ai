@@ -76,6 +76,15 @@ test("memoryAbout：用后端换算好的 about，没有就不猜", () => {
   assert.equal(memoryAbout(null), "未指定");
 });
 
+test("memoryAbout：同一对象在双方视角下都直接显示昵称", () => {
+  assert.equal(memoryAbout({ about: "关于你（小林）" }), "关于小林");
+  assert.equal(memoryAbout({ about: "关于对方（小林）" }), "关于小林");
+  assert.equal(memoryAbout({ about: "关于对方（小雨）" }), "关于小雨");
+  assert.equal(memoryAbout({ about: "关于你（小雨（雨））" }), "关于小雨（雨）");
+  assert.equal(memoryAbout({ about: "关于你们俩" }), "关于双方");
+  assert.equal(memoryAbout({ about: "未指定是关于谁" }), "未指定");
+});
+
 test("toolStatus：提议记下有一句人话", () => {
   assert.equal(toolStatus("propose_memory"), "要不要记下");
 });

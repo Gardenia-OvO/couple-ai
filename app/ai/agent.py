@@ -35,6 +35,7 @@ from app.ai.chat import get_model
 from app.ai.places import AreaUnavailable, current_area_for, search_nearby_places
 from app.ai.tools import TOOLS, TOOLS_BY_NAME
 from app.metrics import log_event
+from app.services.errors import ConversationNotFound, NotSpaceMember, ProposalNotFound, SpaceNotFound
 
 log = logging.getLogger(__name__)
 
@@ -70,7 +71,7 @@ def _usage(reply) -> dict:
 
 
 def _run_one(call: dict, *, place=None, propose=None, cards=None) -> str:
-    """执行一个工具调用，**任何**失败都折成一句模型能读的文本。
+    """执行工具调用。权限失效时中止本轮，其余失败返回可读提示。
 
     `search_nearby` 不走 `tool.invoke`：位置是这一轮请求的事实（手机定位
     或资料里的城市），不是模型该填的参数。模型要是自己编一套经纬度，
@@ -92,8 +93,11 @@ def _run_one(call: dict, *, place=None, propose=None, cards=None) -> str:
         else:
             try:
                 content = str(propose(args if isinstance(args, dict) else {}))
-            except Exception as exc:  # noqa: BLE001 —— 提议失败不该变成 500
-                content = f"提议失败：{exc}。不要说已经记下了。"
+            except (NotSpaceMember, SpaceNotFound, ConversationNotFound, ProposalNotFound):
+                # 关系已变或会话归属异常，不再把旧上下文发送给模型。
+                raise
+            except Exception:  # 错误详情可能包含提交的记忆或数据库参数。
+                content = "提议失败，请稍后重试。不要说已经记下了。"
                 ok = False
     elif name == "current_area":
         try:
@@ -201,6 +205,7 @@ def run_tools(
     max_rounds: int | None = None,
     place=None,
     propose=None,
+    cards=None,
 ) -> tuple[str, list[BaseMessage]]:
     """跑完一整轮（可能含若干次工具往返），返回最终回答和完整 transcript。
 
@@ -220,7 +225,7 @@ def run_tools(
 
     transcript = list(messages)
     if keyword := _nearby_food(messages):
-        _lookup_food(transcript, place, [], keyword)
+        _lookup_food(transcript, place, cards if cards is not None else [], keyword)
 
     for index in range(1, rounds + 1):
         started = time.perf_counter()
@@ -238,7 +243,7 @@ def run_tools(
         if not calls:
             return _text_of(reply), transcript
 
-        _append_tool_messages(transcript, calls, place=place, propose=propose)
+        _append_tool_messages(transcript, calls, place=place, propose=propose, cards=cards)
 
     # 额度用完还想要工具：摘掉工具再问一次，逼它拿现有信息作答。
     started = time.perf_counter()

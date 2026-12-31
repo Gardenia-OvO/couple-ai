@@ -185,7 +185,7 @@ def render_couple_section(
         f"今天是 {format_date(today)}，按北京时间。",
     ]
     lines.append(f"你正在和「{speaker_name}」单独说话。另一半看不到这个对话。")
-    lines.append("下面的资料来自空间里填的内容和已经确认的共同记忆，不是另一半在这个对话里说的。")
+    lines.append("下面的资料来自空间里填的内容和当前用户有权查看的记忆，不是另一半在这个对话里说的。")
     if not partner_name:
         lines.append("另一半还没有加入这个空间。")
     lines.append(

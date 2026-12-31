@@ -22,6 +22,7 @@ def conversation_messages(
     # 而这一行是「顺手给个默认值」和「挡住一次资源耗尽」的区别。
     limit: int = Query(default=20, ge=1, le=100, description="这一页要几条"),
     offset: int = Query(default=0, ge=0, description="跳过前面几条"),
+    latest: bool = Query(False, description="从最新消息向前翻页"),
     session: Session = Depends(get_session),
     user_id: int = Depends(current_user_id),
 ) -> MessagePage:
@@ -31,8 +32,12 @@ def conversation_messages(
         conversation_id=conversation_id,
         limit=limit,
         offset=offset,
+        latest=latest,
     )
     return MessagePage(
-        items=[MessageOut.model_validate(message) for message in items],
+        items=[
+            MessageOut.model_validate(message, update={"places": cards})
+            for message, cards in items
+        ],
         has_more=has_more,
     )

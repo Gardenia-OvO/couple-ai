@@ -1,12 +1,12 @@
 """长期记忆接口：看、记、删。
 
-删除的授权比别的接口多一层，服务层已经做完，这里只翻译状态码：
+修改和删除的授权比别的接口多一层，服务层已经做完，这里只翻译状态码：
   MemoryNotFound   → 404
   NotSpaceMember   → 403（不是这个空间的人）
   NotMemoryOwner   → 403（是成员，但这条不是你记的）
 """
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Header, Response
 from sqlmodel import Session
 
 from app.api.deps import current_user_id
@@ -65,6 +65,7 @@ def new_memory(
         space_id=space_id,
         content=payload.content,
         category=payload.category,
+        visibility=payload.visibility,
         subject=payload.subject if payload.subject is not None else "unspecified",
     )
     return MemoryOut.model_validate(describe_memory(session, memory, viewer_id=user_id))
@@ -73,17 +74,19 @@ def new_memory(
 @router.delete("/memories/{memory_id}", status_code=204, summary="删一条（只能删自己记的）")
 def remove_memory(
     memory_id: int,
+    if_match: str | None = Header(default=None),
     session: Session = Depends(get_session),
     user_id: int = Depends(current_user_id),
 ) -> Response:
-    delete_memory(session, user_id=user_id, memory_id=memory_id)
+    delete_memory(session, user_id=user_id, memory_id=memory_id, expected=if_match)
     return Response(status_code=204)
 
 
-@router.patch("/memories/{memory_id}", response_model=MemoryOut, summary="改一条（空间成员都能改）")
+@router.patch("/memories/{memory_id}", response_model=MemoryOut, summary="改一条（仅记录者可改）")
 def edit_memory(
     memory_id: int,
     payload: UpdateMemoryRequest,
+    if_match: str | None = Header(default=None),
     session: Session = Depends(get_session),
     user_id: int = Depends(current_user_id),
 ) -> MemoryOut:
@@ -91,6 +94,7 @@ def edit_memory(
         session,
         user_id=user_id,
         memory_id=memory_id,
+        expected=if_match,
         changes=payload.model_dump(exclude_unset=True),
     )
     return MemoryOut.model_validate(describe_memory(session, memory, viewer_id=user_id))

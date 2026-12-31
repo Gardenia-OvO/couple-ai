@@ -30,7 +30,7 @@ beforeEach(() => {
   calls = [];
   store.clear();
   globalThis.fetch = async (url, init = {}) => {
-    calls.push({ url: String(url), method: init.method || "GET", body: init.body, headers: init.headers });
+    calls.push({ url: String(url), method: init.method || "GET", body: init.body, headers: init.headers, cache: init.cache });
     return reply({ ok: true });
   };
 });
@@ -52,20 +52,21 @@ test("me：GET /api/auth/me，带 token", async () => {
 
 test("memories：路径里是空间 id，不是用户 id", async () => {
   await api.memories(7);
-  assert.equal(last().url, "/api/spaces/7/memories");
+  assert.equal(last().url, "/api/v2/spaces/7/memories");
+  assert.equal(last().cache, "no-store");
 });
 
 test("addMemory：正文和类别都进请求体", async () => {
   await api.addMemory(7, "我不吃香菜", "饮食");
 
   assert.equal(last().method, "POST");
-  assert.equal(last().url, "/api/spaces/7/memories");
-  assert.deepEqual(JSON.parse(last().body), { content: "我不吃香菜", category: "饮食", subject: "self" });
+  assert.equal(last().url, "/api/v2/spaces/7/memories");
+  assert.deepEqual(JSON.parse(last().body), { content: "我不吃香菜", category: "饮食", subject: "self", visibility: "private" });
 });
 
 test("addMemory：不传类别时用默认的「其他」", async () => {
   await api.addMemory(7, "纪念日是 3 月 2 日");
-  assert.deepEqual(JSON.parse(last().body), { content: "纪念日是 3 月 2 日", category: "其他", subject: "self" });
+  assert.deepEqual(JSON.parse(last().body), { content: "纪念日是 3 月 2 日", category: "其他", subject: "self", visibility: "private" });
 });
 
 test("deleteMemory：DELETE /api/memories/{id}", async () => {
@@ -76,13 +77,13 @@ test("deleteMemory：DELETE /api/memories/{id}", async () => {
 
   assert.equal(await api.deleteMemory(12), null, "204 没有响应体，不能当 JSON 解析");
   assert.equal(last().method, "DELETE");
-  assert.equal(last().url, "/api/memories/12");
+  assert.equal(last().url, "/api/v2/memories/12");
 });
 
 test("acceptProposal：确认走 POST，不会当成已经记下", async () => {
   await api.acceptProposal(4);
   assert.equal(last().method, "POST");
-  assert.equal(last().url, "/api/memory-proposals/4/accept");
+  assert.equal(last().url, "/api/v2/memory-proposals/4/accept");
 });
 
 test("createConversation：POST 到空间的会话列表", async () => {
@@ -95,7 +96,7 @@ test("createConversation：POST 到空间的会话列表", async () => {
 
 test("messages：limit 和 offset 都在 query 里", async () => {
   await api.messages(3, 20, 40);
-  assert.equal(last().url, "/api/conversations/3/messages?limit=20&offset=40");
+  assert.equal(last().url, "/api/conversations/3/messages?limit=20&offset=40&latest=true");
 });
 
 test("members：花名册路径", async () => {
@@ -452,4 +453,92 @@ test("切换账号后，旧会话的 401 不可用新凭证重发带定位的消
   await assert.rejects(streamChat(7, "附近公园", {}, null, { latitude:30, longitude:120 }));
   assert.deepEqual(urls, ["/api/spaces/7/chat/stream", "/api/auth/login"]);
   assert.equal(store.get("token"), "new");
+});
+
+test("读取正文期间切换账号，旧记忆响应不能交给新会话", async () => {
+  store.set("token", "old");
+  globalThis.fetch = async url => url.endsWith("/login")
+    ? reply({ token: "new", refresh_token: "fresh" })
+    : { ok: true, status: 200, async text() {
+      await api.login("another", "test");
+      return JSON.stringify([{ content: "旧记录" }]);
+    }};
+  await assert.rejects(api.memories(7), /登录状态已变化/);
+  assert.equal(store.get("token"), "new");
+});
+
+test("开流后退出，剩余正文和提议不再交付", async () => {
+  store.set("token", "old");
+  globalThis.fetch = async () => new Response(
+    'data: {"delta":"第一段"}\n\ndata: {"delta":"旧记录"}\n\ndata: {"proposal":{"id":4}}\n\n',
+  );
+  const received = [];
+  await assert.rejects(streamChat(7, "问题", {
+    onDelta(text) { received.push(text); api.logout(); },
+    onProposal(item) { received.push(item); },
+  }), /登录状态已变化/);
+  assert.deepEqual(received, ["第一段"]);
+});
+
+test("空间校验与聊天同时遇到 401，只轮换一次凭证", async () => {
+  store.set("token", "old");
+  store.set("refreshToken", "r1");
+  let rotations = 0;
+  globalThis.fetch = async (url, init) => {
+    if (url.endsWith("/refresh")) {
+      rotations++;
+      return reply({ token: "renewed", refresh_token: "r2" });
+    }
+    if (init.headers.Authorization !== "Bearer renewed") return reply({}, 401);
+    return url.endsWith("/stream") ? new Response('data: {"done":true}\n\n') : reply([{ id: 7 }]);
+  };
+  const [spaces] = await Promise.all([api.mySpaces(), streamChat(7, "问题", {})]);
+  assert.deepEqual(spaces, [{ id: 7 }]);
+  assert.equal(rotations, 1);
+});
+
+test("编辑和删除都带上页面读取的记忆版本，遇到冲突不重试", async () => {
+  const tag = '"instance-3"';
+  await api.updateMemory(12, { content: "新内容" }, tag);
+  assert.equal(last().headers["If-Match"], tag);
+  assert.equal(last().method, "PATCH");
+  await api.deleteMemory(12, tag);
+  assert.equal(last().headers["If-Match"], tag);
+  let attempts = 0;
+  globalThis.fetch = async () => {
+    attempts++;
+    return reply({ error: "MemoryConflict" }, 412);
+  };
+  await assert.rejects(api.deleteMemory(12, tag), { code: "MemoryConflict" });
+  assert.equal(attempts, 1);
+});
+
+test("旧服务不支持可见范围时，私人写入不能回退到共享接口", async () => {
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), method: init.method });
+    return new Response(JSON.stringify({ detail: "Not Found" }), { status: 404 });
+  };
+  await assert.rejects(api.addMemory(7, "模拟偏好"), /不支持私人记忆/);
+  assert.deepEqual(calls.map(c => c.url), ["/api/v2/spaces/7/memories"]);
+});
+
+test("私人日程只用登录凭据和请求体，操作分开且不缓存", async () => {
+  store.set("token", "owner");
+  const slot = { zone: "Asia/Shanghai", start: "2027-01-04T23:00", end: "2027-01-05T00:30" };
+  const change = { event: { ...slot, title: "模拟安排" } };
+  await api.scheduleList({ zone: slot.zone, day: "2027-01-04" });
+  await api.scheduleAssistant("模拟指令", slot.zone);
+  await api.scheduleDraft(change);
+  await api.checkDining(slot);
+  await api.confirmSchedule({ draft_id: "ticket", change });
+  assert.deepEqual(calls.map(c => c.url), ["occurrences","assistant","drafts","dining-check","confirm"]
+    .map(p => "/api/schedules/" + p));
+  for (const [i, c] of calls.entries()) {
+    assert.equal(c.headers.Authorization, "Bearer owner");
+    assert.equal(c.method, "POST");
+    assert.equal(c.cache, "no-store");
+    assert.equal(JSON.parse(c.body).confirmed, i === 4 ? true : undefined);
+  }
+  assert.deepEqual(JSON.parse(calls[3].body), slot);
+  assert.deepEqual(JSON.parse(last().body), { draft_id: "ticket", change, confirmed: true });
 });

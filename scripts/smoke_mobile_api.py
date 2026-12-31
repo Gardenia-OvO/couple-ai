@@ -45,7 +45,7 @@ def check(condition, label: str) -> None:
 
 
 def call(method: str, path: str, *, token: str | None = None, **kwargs):
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", **kwargs.pop("headers", {})}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     response = client.request(method, path, headers=headers, **kwargs)
@@ -198,12 +198,18 @@ def main() -> int:
     memory = r.json()
 
     rows = call("GET", f"/api/spaces/{space['id']}/memories", token=token_b).json()
-    check([row["content"] for row in rows] == ["我不吃香菜"], "B 也能看到这条（记忆属于空间）")
+    check(not rows and memory["visibility"] == "private", "默认私人，B 看不到")
+    r = call("PATCH", f"/api/memories/{memory['id']}", token=token_a,
+             headers={"If-Match": memory["etag"]}, json={"visibility": "shared"})
+    check(r.status_code == 200, "记录者主动共享")
+    memory = r.json()
+    rows = call("GET", f"/api/spaces/{space['id']}/memories", token=token_b).json()
+    check([row["content"] for row in rows] == ["我不吃香菜"], "授权后 B 能看到这条")
     check(rows[0]["created_by"] == me_a["id"], "记着是谁记的")
 
     r = call("DELETE", f"/api/memories/{memory['id']}", token=token_b)
     check(r.status_code == 403 and r.json()["error"] == "NotMemoryOwner", "B 删不了 A 记的")
-    r = call("DELETE", f"/api/memories/{memory['id']}", token=token_a)
+    r = call("DELETE", f"/api/memories/{memory['id']}", token=token_a, headers={"If-Match": memory["etag"]})
     check(r.status_code == 204, "A 删得掉自己记的")
 
     # ── 长期登录：refresh 轮换 ────────────────────────────────

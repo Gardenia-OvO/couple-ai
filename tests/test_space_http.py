@@ -35,10 +35,10 @@ def make_user(session, username: str) -> dict:
     return auth(create_token(user.id, TEST_SECRET))
 
 
-def one_seat_space(client, demo) -> dict:
-    """建一个只有 ming 一人的空间（还差一个人）。"""
+def one_seat_space(client, session) -> dict:
+    """建一个只有创建者的空间（还差一个人）。"""
     response = client.post(
-        "/api/spaces", json={"spacename": "还有一个位置"}, headers=token_of(demo, "ming")
+        "/api/spaces", json={"spacename": "还有一个位置"}, headers=make_user(session, "ming_new")
     )
     assert response.status_code == 201, response.text
     return response.json()
@@ -118,9 +118,9 @@ def test_space_conversations_sorted_and_isolated(client, demo, session):
     # 列表只显示「有话的会话」：排序测试也得先把两边都聊上一句
     session.add_all(
         [
-            Message(conversation_id=older.id, role="user", content="昨天的"),
-            Message(conversation_id=newer.id, role="user", content="刚刚的"),
-            Message(conversation_id=partner.id, role="user", content="小红自己的"),
+            Message(conversation_id=older.id, user_id=demo["ming"], role="user", content="昨天的"),
+            Message(conversation_id=newer.id, user_id=demo["ming"], role="user", content="刚刚的"),
+            Message(conversation_id=partner.id, user_id=demo["hong"], role="user", content="小红自己的"),
         ]
     )
     session.commit()
@@ -135,22 +135,23 @@ def test_space_conversations_sorted_and_isolated(client, demo, session):
 # ── POST /api/spaces ──────────────────────────────────────────
 
 
-def test_create_space_makes_creator_owner(client, demo):
+def test_create_space_makes_creator_owner(client, session):
     """建空间的返回值要能直接用：8 位邀请码 + 花名册里自己是 owner。
 
     「建完空间查不到自己」是这条要挡的事故：空间和成员写在两个事务里时，
     中间那个状态一旦被读到，用户就看到一间空屋子。
     """
+    headers = make_user(session, "ming")
     r = client.post(
         "/api/spaces",
         json={"spacename": "明明的新家"},
-        headers=token_of(demo, "ming"),
+        headers=headers,
     )
     assert r.status_code == 201
     body = r.json()
     assert len(body["invite_code"]) == 8
 
-    roster = client.get(f"/api/spaces/{body['id']}/members", headers=token_of(demo, "ming"))
+    roster = client.get(f"/api/spaces/{body['id']}/members", headers=headers)
     assert roster.status_code == 200
     assert [(m["username"], m["role"]) for m in roster.json()] == [("ming", "owner")]
 
@@ -164,7 +165,7 @@ def test_join_is_idempotent(client, demo, session):
     这个「201 / 200」的判断只在路由层（服务层返回的是 bool），
     所以脚本永远看不到它——它在 HTTP 场景里才会被触发：用户点了两下「加入」。
     """
-    space = one_seat_space(client, demo)
+    space = one_seat_space(client, session)
     headers = make_user(session, "newbie")
     first = client.post("/api/spaces/join", json={"invite_code": space["invite_code"]}, headers=headers)
     second = client.post("/api/spaces/join", json={"invite_code": space["invite_code"]}, headers=headers)
@@ -173,7 +174,7 @@ def test_join_is_idempotent(client, demo, session):
     assert first.json()["id"] == second.json()["id"] == space["id"]
 
     roster = client.get(f"/api/spaces/{space['id']}/members", headers=headers).json()
-    assert [m["username"] for m in roster] == ["ming", "newbie"]
+    assert [m["username"] for m in roster] == ["ming_new", "newbie"]
 
 
 def test_join_with_invalid_code_404(client, demo):
@@ -185,7 +186,7 @@ def test_join_with_invalid_code_404(client, demo):
 # ── 从 scripts/check_spaces.py 搬进来的最后 5 条 ─────────────
 
 
-def test_invite_code_is_human_readable(client, demo):
+def test_invite_code_is_human_readable(client, session):
     """邀请码是给人转述的：8 位、只用字母表和数字、不含 0/O/1/I。
 
     这条守的是 INVITE_ALPHABET 被改坏——它是常量，改坏了不会有任何报错，
@@ -193,7 +194,7 @@ def test_invite_code_is_human_readable(client, demo):
     """
     from app.services.space_service import INVITE_ALPHABET
 
-    r = client.post("/api/spaces", json={"spacename": "可读码"}, headers=token_of(demo, "ming"))
+    r = client.post("/api/spaces", json={"spacename": "可读码"}, headers=make_user(session, "ming"))
     code = r.json()["invite_code"]
 
     assert len(code) == 8
@@ -207,11 +208,11 @@ def test_joiner_becomes_partner(client, demo, session):
     注意 demo 夹具建成员时没传 role，默认是 owner —— 所以这里只断言
     "这次加入的那个人"的角色，不去断言整个花名册。
     """
-    space = one_seat_space(client, demo)
+    space = one_seat_space(client, session)
     headers = make_user(session, "newbie")
     client.post("/api/spaces/join", json={"invite_code": space["invite_code"]}, headers=headers)
 
-    roster = client.get(f"/api/spaces/{space['id']}/members", headers=token_of(demo, "ming")).json()
+    roster = client.get(f"/api/spaces/{space['id']}/members", headers=headers).json()
     roles = {m["username"]: m["role"] for m in roster}
 
     assert roles["newbie"] == "partner"
@@ -219,7 +220,7 @@ def test_joiner_becomes_partner(client, demo, session):
 
 def test_join_code_is_case_insensitive(client, demo, session):
     """码是手输的，用户不会关心大小写：小写也能进，而且进的是同一个空间。"""
-    space = one_seat_space(client, demo)
+    space = one_seat_space(client, session)
     headers = make_user(session, "newbie")
     r = client.post(
         "/api/spaces/join", json={"invite_code": space["invite_code"].lower()}, headers=headers
@@ -235,9 +236,9 @@ def test_members_403_for_outsider(client, demo):
     assert r.status_code == 403
 
 
-def test_create_space_echoes_spacename(client, demo):
+def test_create_space_echoes_spacename(client, session):
     """建完直接能用的前提：返回里得有你刚写的那个名字。"""
-    r = client.post("/api/spaces", json={"spacename": "明明的新家"}, headers=token_of(demo, "ming"))
+    r = client.post("/api/spaces", json={"spacename": "明明的新家"}, headers=make_user(session, "ming"))
 
     assert r.status_code == 201
     assert r.json()["spacename"] == "明明的新家"

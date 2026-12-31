@@ -24,7 +24,7 @@ do {
         $page = Invoke-WebRequest $url -UseBasicParsing -TimeoutSec 3
         $vue = Invoke-WebRequest "$url/src/App.vue" -UseBasicParsing -TimeoutSec 3
         if ($health.status -eq 'ok' -and $page.Content -match 'id=.app.' -and $vue.Headers['Content-Type'] -match 'javascript') {
-            Write-Host "CoupleAI ready: $url"
+            Write-Host "InSync ready: $url"
             if (!$NoBrowser) { Start-Process $url }
             exit 0
         }

@@ -1,0 +1,13 @@
+{
+  "name": "InSync",
+  "short_name": "InSync",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#004C4A",
+  "theme_color": "#fbfbfc",
+  "icons": [
+    { "src": "/icon-192.png", "type": "image/png", "sizes": "192x192" },
+    { "src": "/icon-512.png?v=insync", "type": "image/png", "sizes": "512x512" }
+  ]
+}

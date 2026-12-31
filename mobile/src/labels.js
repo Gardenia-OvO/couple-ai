@@ -50,7 +50,11 @@ const TOOL_STATUS = {
 
 /** 记忆主体用后端已经按当前用户换算好的 about。没有就显示未指定，不自己猜。 */
 export function memoryAbout(memory) {
-  return memory?.about || "未指定";
+  const about = memory?.about;
+  if (!about || about === "未指定是关于谁") return "未指定";
+  if (about === "关于你们俩") return "关于双方";
+  // 只去掉服务端添加的称谓，保留昵称里原有的括号。
+  return about.replace(/^关于(?:你|对方)（(.+)）$/u, "关于$1");
 }
 
 export function toolStatus(name) {

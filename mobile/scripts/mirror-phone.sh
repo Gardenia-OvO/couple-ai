@@ -30,4 +30,4 @@ fi
 
 echo "投屏设备：$SERIAL"
 # --stay-awake：投屏时不锁屏；--max-size 控制清晰度，太大反而卡
-exec scrcpy --serial "$SERIAL" --stay-awake --max-size 1600 --window-title "Couple AI（真机）"
+exec scrcpy --serial "$SERIAL" --stay-awake --max-size 1600 --window-title "InSync（真机）"

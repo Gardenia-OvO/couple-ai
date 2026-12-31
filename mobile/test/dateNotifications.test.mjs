@@ -11,6 +11,7 @@ test("同日合并、北京时间九点、锁屏无姓名和事件详情", () =>
   assert.deepEqual(dates.slice(0, 2).map(n => n.schedule.at.toISOString()),
     ["2026-12-31T01:00:00.000Z", "2027-01-01T01:00:00.000Z"]);
   assert.doesNotMatch(JSON.stringify(dates), /秘密|生日|纪念日/);
+  assert.equal(dates[0].title, "InSync");
   assert.equal(plan("2026-12-31T01:00Z")[0].id, dates[1].id);
 });
 test("当天关闭保留次日提醒", () => {

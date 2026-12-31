@@ -55,7 +55,7 @@ session.commit()
 
 add_memory(
     session,
-    user_id=hong.id,
+    user_id=hong.id, visibility="shared",
     space_id=space.id,
     content="我不吃香菜，闻到味道就想吐",
     category="饮食",
@@ -65,7 +65,7 @@ question = "今晚我想点个外卖，你觉得吃什么好？"
 
 print("=== 拼进 system prompt 的那一段 ===")
 print(
-    build_system_prompt(session, space_id=space.id, query=question)
+    build_system_prompt(session, user_id=ming.id, space_id=space.id, query=question)
     .split("已经记下的事")[-1]
     .strip()
 )

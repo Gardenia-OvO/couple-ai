@@ -14,7 +14,7 @@ export function planDates(space, members, userId, dismissed, storage, now = Date
     if (!visibleReminders(events, dismissed, storage).length) continue;
     plan.push({
       id: BASE + day,
-      title: "CoupleAI",
+      title: "InSync",
       body: "有重要日期即将到来，打开应用查看。",
       schedule: { at: new Date(at) },
     });

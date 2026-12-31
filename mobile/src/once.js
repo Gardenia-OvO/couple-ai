@@ -75,7 +75,47 @@ export function clearOtherReminders(plugin, owner) {
   });
 }
 
-export function scheduleOnce(plugin, draft, active, owner) {
+export function timeZoneLabel(time) {
+  const date = time ? new Date(time) : new Date();
+  if (!Number.isFinite(+date)) return "";
+  const offset = -date.getTimezoneOffset();
+  const two = n => String(Math.floor(n)).padStart(2, "0");
+  return "UTC" + (offset < 0 ? "-" : "+") + two(Math.abs(offset) / 60) + ":" + two(Math.abs(offset) % 60);
+}
+
+function owned(notification, owner) {
+  return Boolean(owner && isOnce(notification) && notification.extra?.owner === owner);
+}
+
+// 系统通知队列是本机排程的依据。重新进入时只读回，不从服务端重复发通知。
+export function pendingOnce(plugin, owner) {
+  return serial(async () => {
+    const { notifications } = await plugin.getPending();
+    return notifications.filter(n => owned(n, owner)).map(n => ({
+      id: n.id, body: n.body, requestId: n.extra.requestId,
+      at: new Date(n.extra.at ?? n.schedule?.at).getTime(),
+    // Android 可能保留已送达的记录直到用户点开通知。旧版无有效时间时仍允许手工取消。
+    })).filter(item => !Number.isFinite(item.at) || item.at > Date.now())
+      .sort((a, b) => a.at - b.at);
+  });
+}
+
+export function cancelOnce(plugin, item, active, owner) {
+  return serial(async () => {
+    const { notifications } = await plugin.getPending();
+    // 通知编号可复用，不能凭上一次渲染的编号直接取消。
+    const current = notifications.find(n => n.id === item.id && owned(n, owner));
+    if (!active() || !current || current.body !== item.body ||
+        current.extra.requestId !== item.requestId ||
+        !Object.is(new Date(current.extra.at ?? current.schedule?.at).getTime(), item.at)) return false;
+    await plugin.cancel({ notifications: [{ id: item.id }] });
+    const saved = await plugin.getPending();
+    if (saved.notifications.some(n => n.id === item.id)) throw Error("取消未生效，请重试。");
+    return true;
+  });
+}
+
+export function scheduleOnce(plugin, draft, active, owner, activity = null) {
   return serial(async () => {
     const body = draft.body.trim();
     const at = new Date(draft.time);
@@ -90,22 +130,58 @@ export function scheduleOnce(plugin, draft, active, owner) {
     let permission = await plugin.checkPermissions?.();
     check();
     if (!permission || permission.display?.startsWith("prompt")) permission = await plugin.requestPermissions();
-    if (permission?.display !== "granted") throw Error("请在手机设置中允许 CoupleAI 发送通知。");
+    if (permission?.display !== "granted") throw Error("请在手机设置中允许 InSync 发送通知。");
+    check();
+    // 独立高重要性渠道，避免沿用已被系统固定为静默的默认渠道。
+    let channelId = "couple_once_v2";
+    if (plugin.createChannel && draft.platform !== "ios") {
+      try {
+      await plugin.createChannel({
+        id: channelId, name: "一次性提醒", importance: 4,
+        visibility: 1, vibration: true, lights: true,
+      });
+      const channels = await plugin.listChannels();
+      const channel = channels.channels.find(c => c.id === channelId);
+      if (!channel || channel.importance === 0)
+        throw Error("请在手机通知设置中开启「一次性提醒」。");
+      } catch (error) {
+        if (error.code !== "UNAVAILABLE") throw error;
+        channelId = undefined;
+      }
+    }
     check();
     const { notifications } = await plugin.getPending();
+    check();
+    if (activity) {
+      const duplicate = notifications.some(n => owned(n, owner) && n.extra.requestId &&
+        n.extra.at === +at && n.body === body);
+      if (duplicate) return;
+      const result = await activity.confirm({
+        request_id: draft.requestId, confirmed: true, body,
+        trigger_at: draft.time + ":00" + timeZoneLabel(draft.time).slice(3),
+      });
+      check();
+      if (!["confirmed", "failed", "scheduled"].includes(result.status))
+        throw Error("这条提醒已经结束，请重新选择。");
+    }
     const used = new Set(notifications.map(n => n.id));
     let id = BASE;
     while (used.has(id)) id++;
     if (!isOnce({ id })) throw Error("待发送提醒数量已达上限。");
     check();
     try {
-      await plugin.schedule({ notifications: [{
-        id, title: "CoupleAI 提醒", body, extra: { owner }, schedule: { at, allowWhileIdle: true },
+      const result = await plugin.schedule({ notifications: [{
+        id, channelId, isExactNotification: true, title: "InSync 提醒", body,
+        extra: { owner, at: +at, ...(activity ? { requestId: draft.requestId } : {}) },
+        schedule: { at, allowWhileIdle: true },
       }] });
       const saved = await plugin.getPending();
       if (!active() || !saved.notifications.some(n => n.id === id))
         throw Error("未能确认提醒已保存，请检查系统通知设置。");
+      activity?.report("scheduled");
+      return result?.warning?.code === "OS-PLUG-LNOT-0017";
     } catch (e) {
+      if (active()) activity?.report("failed");
       await plugin.cancel({ notifications: [{ id }] });
       throw e;
     }

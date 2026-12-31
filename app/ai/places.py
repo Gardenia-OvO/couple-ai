@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from http.client import HTTPSConnection
 from urllib.parse import urlencode
 
+from app.ai.dining import Dining, contains_private_requirements, food_keyword
+
 log = logging.getLogger(__name__)
 
 BAIDU_HOST = "api.map.baidu.com"
@@ -61,6 +63,7 @@ class Place:
     latitude: float | None = None
     longitude: float | None = None
     area: str = ""
+    dining: Dining | None = None
 
     @property
     def has_gps(self) -> bool:
@@ -155,6 +158,9 @@ def search_nearby_places(
 
     explicit_region = " ".join(str(region or "").split())
     target_place = Place(area=explicit_region) if explicit_region else place
+    if contains_private_requirements(text) or (target_place and not target_place.has_gps
+                                               and contains_private_requirements(target_place.area)):
+        return "仅可用公开类别、菜系和区域重试，不要向地图传递个人忌口或预算。"
     if target_place is None or not target_place.usable:
         log.info("周边搜索跳过，缺少定位和区域")
         return _NO_PLACE
@@ -200,6 +206,7 @@ def search_nearby_places(
         radius_note,
         results,
         explicit_region=bool(explicit_region),
+        dining=place.dining if place and food_keyword(text) else None,
         cards=cards, ak=key,
     )
     return _redact(lines, key)
@@ -349,11 +356,18 @@ def _format_results(
     results,
     *,
     explicit_region: bool = False,
+    dining=None,
     cards=None, ak="",
 ) -> str:
     with_distance = place.has_gps
     rows = []
     ordered = sorted(results, key=_distance_key) if with_distance else list(results)
+    if dining:
+        ranked = []
+        for item in ordered:
+            if isinstance(item, dict) and (rank := dining.rank(item)) is not None:
+                ranked.append((rank, item))
+        ordered = [item for _, item in sorted(ranked, key=lambda pair: pair[0])]
     for item in ordered:
         if not isinstance(item, dict):
             continue
@@ -363,7 +377,10 @@ def _format_results(
         if line:
             rows.append(line)
             if cards is not None:
-                cards.append(_place_card(item, with_distance, ak))
+                card = _place_card(item, with_distance, ak)
+                if dining and dining.verify:
+                    card["verifyIngredients"] = True
+                cards.append(card)
         if len(rows) >= PAGE_SIZE:
             break
 
@@ -382,6 +399,10 @@ def _format_results(
             "（没有手机定位，结果不含步行距离）"
         )
 
+    if dining:
+        where += "。" + dining.note().rstrip("。")
+        if not rows:
+            return f"{where}。没有符合本轮筛选条件的地点，本次没有可推荐的候选，请询问是否调整预算或范围，不要编造店名。"
     if not rows:
         return f"{where}，没有找到地点。可以换个关键词，或把范围调大。不要编造店名。"
     return f"{where}，找到 {len(rows)} 处：\n" + "\n".join(rows) + f"\n{_FOOTER}"
@@ -416,7 +437,7 @@ def _place_card(item, nearby, ak):
     loc = loc if isinstance(loc, dict) else {}
     lat = _coordinate(loc.get("lat"), -90, 90)
     lng = _coordinate(loc.get("lng"), -180, 180)
-    price = _plain(detail.get("price")).lstrip("¥￥")
+    price = _plain(detail.get("price")).lstrip("¥￥").strip()
     address = _plain(item.get("address")) or "".join(
         _plain(item.get(k)) for k in ("province", "city", "area")
     )
@@ -450,9 +471,9 @@ def _format_one(index: int, item: dict, *, with_distance: bool) -> str | None:
         distance = _meters(item)
         parts.append(f"距离：{format_distance(distance) or '未知'}")
     parts.append(f"评分：{rating}")
-    price = _plain(detail.get("price"))
-    if price and price not in {"0", "0.0"}:
-        parts.append(f"人均：{price if price.startswith('¥') else f'¥{price}'}")
+    price = _plain(detail.get("price")).lstrip("¥￥").strip()
+    if _coordinate(price, 0.01, 1000000):
+        parts.append(f"人均：¥{price}")
     hours = _plain(detail.get("shop_hours"))
     if hours:
         parts.append(f"营业：{hours}")

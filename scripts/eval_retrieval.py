@@ -40,7 +40,7 @@ from app.services.memory_service import (  # noqa: E402
 from scripts.eval_dataset import MEMORIES, QUESTIONS, expected_for  # noqa: E402
 
 
-def build_dataset(session) -> int:
+def build_dataset(session) -> tuple[int, int]:
     ming = User(username="ming", display_name="小明")
     hong = User(username="hong", display_name="小红")
     session.add_all([ming, hong])
@@ -63,7 +63,7 @@ def build_dataset(session) -> int:
             Memory(space_id=space.id, content=content, category=category, created_by=hong.id)
         )
     session.commit()
-    return space.id
+    return space.id, hong.id
 
 
 def baseline_recent(session, *, space_id: int) -> list[Memory]:
@@ -87,7 +87,7 @@ def main() -> None:
     db_module.init_db()
     session = Session(db_module.get_engine())
 
-    space_id = build_dataset(session)
+    space_id, viewer_id = build_dataset(session)
     all_rows = session.exec(select(Memory).where(Memory.space_id == space_id)).all()
     position = index_of(all_rows)
 
@@ -106,7 +106,7 @@ def main() -> None:
     for question_id, question in QUESTIONS.items():
         expected = expected_for(question_id)
 
-        returned = retrieve_memories(session, space_id=space_id, query=question)
+        returned = retrieve_memories(session, viewer_id=viewer_id, space_id=space_id, query=question)
         got = {position[row.id] for row in returned}
 
         baseline = {position[row.id] for row in baseline_recent(session, space_id=space_id)}

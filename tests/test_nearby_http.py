@@ -73,7 +73,7 @@ def saved(session):
 def remember(client, demo, content="我不吃香菜"):
     response = client.post(
         f"/api/spaces/{demo['space_a']}/memories",
-        json={"content": content, "category": "饮食"},
+        json={"content": content, "category": "饮食", "visibility": "shared"},
         headers=token_of(demo, "hong"),
     )
     assert response.status_code == 201, response.text
@@ -264,3 +264,166 @@ def test_no_food_prefetch_for_explicit_city(client, demo, monkeypatch):
     use_model(monkeypatch, ScriptedModel(AIMessage(content="请确认区域")))
     assert post_chat(client, demo, "西湖附近有什么吃的？").status_code == 200
     assert not seen
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_places_restored_only_on_owners_reply(client, demo, session, monkeypatch, stream):
+    from app.models import MessagePlaces
+
+    shop = {**poi("样例店"), "location": {"lat": 30.26, "lng": 120.18}}
+    seen = install_map(monkeypatch, {"status": 0, "results": [shop]})
+    if stream:
+        use_model(monkeypatch, ScriptedChat(text("找到一家")))
+        response = client.post(
+            f"/api/spaces/{demo['space_a']}/chat/stream",
+            json={"content": "今晚吃什么？", "latitude": LAT, "longitude": LNG},
+            headers=token_of(demo, "ming"),
+        )
+        live = parse_frames(response.text)[1]["places"]
+    else:
+        use_model(monkeypatch, ScriptedModel(asks_for({"keyword": "餐厅"}), AIMessage(content="找到一家")))
+        response = post_chat(client, demo, latitude=LAT, longitude=LNG)
+    assert response.status_code == 200
+    conversation_id = session.exec(select(Message.conversation_id)).first()
+    url = f"/api/conversations/{conversation_id}/messages?latest=true&limit=1"
+    headers = token_of(demo, "ming")
+    page = client.get(url, headers=headers).json()
+    assert page["has_more"] and page["items"][0]["role"] == "assistant"
+    cards = page["items"][0]["places"]
+    if stream:
+        assert cards == live
+    assert cards[0]["name"] == "样例店" and cards[0]["lat"] == 30.26
+    assert cards[0]["lng"] == 120.18 and cards[0]["coordType"] == "gcj02"
+    assert all(value not in str(cards) for value in (str(LAT), str(LNG), AK))
+    earlier = client.get(url + "&offset=1", headers=headers).json()
+    assert not earlier["has_more"] and earlier["items"][0]["places"] == []
+    for who, status in [("hong", 404), ("gang", 403)]:
+        assert client.get(url, headers=token_of(demo, who)).status_code == status
+    assert len(seen) == 1
+    assert client.post(f"/api/spaces/{demo['space_a']}/leave", headers=token_of(demo, "hong")).status_code == 204
+    fresh, = client.get("/api/spaces", headers=headers).json()
+    assert client.post(f"/api/spaces/{fresh['id']}/leave", headers=headers).status_code == 204
+    assert client.get(url, headers=headers).status_code == 403
+    assert session.exec(select(MessagePlaces)).one().payload == cards
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("prefetch", [False, True])
+def test_dining_filter_shared_by_model_cards_and_history(client, demo, session, monkeypatch, stream, prefetch):
+    from app.models import Memory
+
+    space = demo["space_a"]
+    session.add_all([
+        Memory(visibility="shared", space_id=space, created_by=demo["hong"], content="不吃海鲜", category="饮食", subject="self", subject_user_id=demo["hong"]),
+        Memory(visibility="shared", space_id=space, created_by=demo["ming"], content="喜欢粤菜", category="饮食", subject="both"),
+        Memory(visibility="shared", space_id=demo["space_b"], created_by=demo["gang"], content="不吃粤菜", category="饮食", subject="both"),
+    ])
+    session.commit()
+    seen = install_map(monkeypatch, {"status": 0, "results": [
+        poi("家常小馆", distance=50, price=60),
+        poi("样例海鲜店", distance=100, price=50),
+        poi("未标价小店", distance=120),
+        poi("样例贵店", distance=140, price="80.01"),
+        poi("样例茶楼", distance=300, tag="粤菜", price="￥80"),
+        poi("远处餐厅", distance=3300, price=40),
+    ]})
+    question = "今晚吃什么" if prefetch else "两个人总预算160元，推荐一家餐厅"
+    model = ScriptedChat(*([] if prefetch else [tool_round("search_nearby", '{"keyword":"餐厅"}')]), text("可以去茶楼"))
+    use_model(monkeypatch, model)
+    headers = token_of(demo, "ming")
+    response = client.post(
+        f"/api/spaces/{space}/chat" + ("/stream" if stream else ""),
+        json={"content": question, "latitude": LAT, "longitude": LNG}, headers=headers,
+    )
+    assert response.status_code == 200
+    assert len(seen) == 1 and seen[0]["query"] == "餐厅"
+    assert "海鲜" not in str(seen) and "粤菜" not in str(seen)
+    result = model.calls[-1][-1].content
+    assert "样例海鲜店" not in result and "远处餐厅" not in result
+    assert result.index("样例茶楼") < result.index("家常小馆")
+    assert "核实食材" in result
+    conversation = session.exec(select(Message.conversation_id)).first()
+    history = client.get(f"/api/conversations/{conversation}/messages", headers=headers).json()["items"]
+    cards = history[1]["places"]
+    expected = ["样例茶楼", "家常小馆"] + (["未标价小店", "样例贵店"] if prefetch else [])
+    assert [c["name"] for c in cards] == expected
+    assert all((name in result) == prefetch for name in ("样例贵店", "未标价小店"))
+    if stream:
+        events = parse_frames(response.text)
+        assert next(e["places"] for e in events if "places" in e) == cards
+
+
+@pytest.mark.parametrize("query,expected", [
+    ("我一个人找家餐厅，预算90元", ["海鲜馆"]),
+    ("给她推荐一家餐厅，人均90元", ["羊肉馆"]),
+    ("我和她吃什么，人均90元", []),
+])
+def test_meal_scope_controls_actual_candidates(client, session, demo, monkeypatch, query, expected):
+    from app.models import Memory, MemoryProposal
+
+    space = demo["space_a"]
+    session.add_all([
+        Memory(visibility="shared", space_id=space, created_by=demo["ming"], content="不吃海鲜", subject="partner", subject_user_id=demo["ming"]),
+        Memory(visibility="shared", space_id=space, created_by=demo["hong"], content="不吃羊肉", subject="partner", subject_user_id=demo["hong"]),
+        Memory(visibility="shared", space_id=space, created_by=demo["ming"], content="都不吃牛肉", subject="both"),
+        MemoryProposal(space_id=space, content="不吃海鲜和羊肉", proposed_by=demo["ming"]),
+    ])
+    session.commit()
+    install_map(monkeypatch, {"status": 0, "results": [
+        poi("海鲜馆", price=85), poi("羊肉馆", price=90), poi("牛肉馆", price=40),
+        poi("未标价茶楼"), poi("超预算小馆", price=99),
+    ]})
+    model = ScriptedChat(tool_round("search_nearby", '{"keyword":"餐厅","region":"模拟区"}'), text("收到"))
+    use_model(monkeypatch, model)
+    response = client.post(f"/api/spaces/{space}/chat/stream", json={"content": query},
+                           headers=token_of(demo, "ming"))
+    frames = parse_frames(response.text)
+    assert frames[-1] == {"done": True}
+    assert [card["name"] for event in frames for card in event.get("places", [])] == expected
+    assert "不吃海鲜和羊肉" not in model.calls[0][0].content
+    result = model.calls[1][-1].content
+    assert ("没有符合本轮筛选条件" in result) == (not expected)
+    assert "模拟区" in result and "牛肉馆" not in result
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_dining_filters_before_answer_and_history(client, demo, session, monkeypatch, stream):
+    from app.models import Memory
+
+    for who, space, note in [
+        ("ming", "space_a", "我喜欢粤菜"), ("hong", "space_a", "我不吃海鲜"),
+        ("gang", "space_b", "我不吃粤菜"),
+    ]:
+        session.add(Memory(visibility="shared", space_id=demo[space], created_by=demo[who], subject_user_id=demo[who],
+                           subject="self", category="饮食", content=note))
+    session.commit()
+
+    def restaurant(name, distance, price, tag):
+        return {"name": name, "detail_info": {"distance": distance, "price": price, "tag": tag}}
+
+    seen = install_map(monkeypatch, {"status": 0, "results": [
+        restaurant("普通店", 200, 40, "餐厅"), restaurant("冲突店", 100, 30, "海鲜"),
+        restaurant("偏好店", 600, 80, "粤菜"), restaurant("超支店", 50, 81, "粤菜"),
+        restaurant("过远店", 3001, 50, "粤菜"), restaurant("无价店", 120, 0, "粤菜"),
+    ]})
+    model = (ScriptedChat(tool_round("search_nearby", '{"keyword":"餐厅"}'), text("已查"))
+             if stream else ScriptedModel(asks_for({"keyword": "餐厅"}), AIMessage(content="已查")))
+    use_model(monkeypatch, model)
+    headers = token_of(demo, "ming")
+    path = f"/api/spaces/{demo['space_a']}"
+    result = client.post(path + ("/chat/stream" if stream else "/chat"), headers=headers,
+                         json={"content": "找附近的餐厅，两人预算160元", "latitude": LAT, "longitude": LNG})
+    assert result.status_code == 200
+    assert len(seen) == 1 and seen[0]["query"] == "餐厅"
+    assert "海鲜" not in str(seen) and "粤菜" not in str(seen)
+    tool = next(m.content for m in model.calls[1] if isinstance(m, ToolMessage))
+    assert tool.index("偏好店") < tool.index("普通店")
+    assert all(name not in tool for name in ("冲突店", "超支店", "过远店", "无价店"))
+    assert "核实" in tool and "80" in tool
+    cid = client.get(path + "/conversations", headers=headers).json()[0]["id"]
+    history = client.get(f"/api/conversations/{cid}/messages", headers=headers).json()["items"]
+    cards = history[-1]["places"]
+    assert [card["name"] for card in cards] == ["偏好店", "普通店"]
+    assert all(card["verifyIngredients"] for card in cards)
+    if stream:
+        assert next(e["places"] for e in parse_frames(result.text) if "places" in e) == cards

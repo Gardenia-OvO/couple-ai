@@ -136,7 +136,7 @@ def leave(
     session: Session = Depends(get_session),
     user_id: int = Depends(current_user_id),
 ) -> Response:
-    """退出空间。最后一个人退出时，空间和它的对话/记忆一起删掉。"""
+    """封存原关系并停止共享。仍在使用的另一方刷新后进入新的单人空间。"""
     leave_space(session, user_id=user_id, space_id=space_id)
     return Response(status_code=204)
 

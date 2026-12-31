@@ -1,14 +1,20 @@
-<!-- 移动端：登录 / 注册 → 建或加入空间 → 聊天（流式）→ 记忆 → 个人资料 / 空间资料。 -->
+<!-- InSync 移动端：今日、助理、我们、记忆和二级页面。 -->
 <script setup>
 import { onUnmounted } from "vue";
 import { reminders, visibleReminders } from "./reminders.js";
 
 const clock = ref(Date.now());
 const dismissed = ref({});
-const updateClock = () => { clock.value = Date.now(); };
+const updateClock = () => {
+  clock.value = Date.now();
+  if (page.value === "space" && pendingAlerts.value.some(item => item.at <= clock.value)) refreshPending();
+};
 let reminderTimer;
 onMounted(() => {
-  reminderTimer = setInterval(updateClock, 30000);
+  reminderTimer = setInterval(() => {
+    updateClock();
+    if (!document.hidden && space.value) syncMembership(false);
+  }, 30000);
   document.addEventListener("visibilitychange", updateClock);
 });
 onUnmounted(() => {
@@ -31,13 +37,17 @@ function dismissNotices() {
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { deviceLocation } from "./deviceLocation.js";
 
-import { api, getApiBase, setApiBase, streamChat } from "./api.js";
-import { diagnose, createLocationResolver, allowLocation } from "./location.js";
+import { accessEvents, api, getApiBase, setApiBase, streamChat } from "./api.js";
+import { diagnose, createLocationResolver, needsLocation } from "./location.js";
 import { renderMarkdown } from "./markdown.js";
 import { shortDate, toolStatus } from "./labels.js";
 import PlaceCards from "./PlaceCards.vue";
 import { mergePlaces } from "./places.js";
 import MemoryView from "./MemoryView.vue";
+import DashboardView from "./DashboardView.vue";
+import LensIcon from "./LensIcon.vue";
+import ScheduleView from "./ScheduleView.vue";
+import { deviceZone, scheduleIntent, timedDinner } from "./schedules.js";
 import ProfileView from "./ProfileView.vue";
 import SpaceProfileView from "./SpaceProfileView.vue";
 
@@ -75,8 +85,15 @@ const spaceName = ref("");
 const copied = ref(false);
 
 // 单页应用里的四个页面：聊天、记忆、个人资料、空间资料。
-// 会话历史在侧边栏，不再用页面顶部的下拉框。
+// 无空间时助理页提供建空间入口，进入空间后默认打开今日。
 const page = ref("chat");
+const sections = [
+  ["today", "today", "今日"], ["chat", "chat", "助理"],
+  ["together", "us", "我们"], ["memory", "book", "记忆"],
+];
+const topLevel = computed(() => sections.some(([key]) => key === page.value));
+const returnPage = ref("chat");
+const memoryTab = ref("private");
 const sidebarOpen = ref(false);
 
 // 我是谁。消息里带的是 user_id，界面上要显示「我 / Ta」就得把它翻过来。
@@ -92,7 +109,6 @@ const loadingOlder = ref(false);
 const messages = ref([]);
 const input = ref("");
 const tool = ref("");
-const pings = ref(0);
 const resolveLocation = createLocationResolver();
 const pendingProposals = ref([]);
 const busy = ref(false);
@@ -133,8 +149,11 @@ function switchMode(next) {
 }
 
 async function refreshSpaces() {
-  spaces.value = await api.mySpaces();
-  return spaces.value;
+  const version = contextVersion;
+  const list = await api.mySpaces();
+  if (version !== contextVersion) return null;
+  spaces.value = list;
+  return list;
 }
 
 async function refreshMe() {
@@ -165,7 +184,7 @@ async function submitAuth() {
     password.value = "";
     registerPhone.value = "";
 
-    await refreshSpaces();
+    if (!await refreshSpaces()) return;
     await refreshMe();
     // 注册/登录后只负责进当前空间；「加入别人的空间」在个人资料页里做。
     await enterSpace(spaces.value[0] ?? null);
@@ -191,8 +210,8 @@ async function createSpace() {
   busy.value = true;
   try {
     const created = await api.createSpace(spaceName.value.trim() || "我们的空间");
-    await refreshSpaces();
-    await enterSpace(created);
+    const list = await refreshSpaces();
+    if (list) await enterSpace(list.find(s => s.id === created.id) ?? list[0] ?? null);
   } catch (e) {
     error.value = e.message;
   } finally {
@@ -214,8 +233,8 @@ async function switchSpace(spaceId) {
 /** 个人资料页加入成功：刷新空间列表，直接进入新空间 */
 async function onJoinedSpace(joined) {
   try {
-    await refreshSpaces();
-    await enterSpace(joined);
+    const list = await refreshSpaces();
+    if (list) await enterSpace(list.find(s => s.id === joined.id) ?? list[0] ?? null);
   } catch (e) {
     error.value = e.message;
   }
@@ -233,13 +252,18 @@ async function onSwitchSpace(spaceId) {
  * 退出后优先进入另一个空间；一个都没有就把用户留在个人资料页——
  * 那里有「加入 Ta 的空间」，正好是下一步该做的事。
  */
-async function onLeftSpace() {
+async function onLeftSpace(spaceId) {
+  if (spaceId !== space.value?.id) return;
+  spaces.value = spaces.value.filter(one => one.id !== spaceId);
   space.value = null;
   members.value = [];
+  page.value = "profile";
   try {
-    await refreshSpaces();
-    await enterSpace(spaces.value[0] ?? null);
-    page.value = "profile";
+    const list = await refreshSpaces();
+    if (list?.length) {
+      await enterSpace(list[0]);
+      if (space.value?.id === list[0].id) page.value = "profile";
+    }
   } catch (e) {
     error.value = e.message;
   }
@@ -260,8 +284,10 @@ async function copyInvite() {
 /** 后端的一条消息 → 界面上的一个气泡 */
 function toBubble(row) {
   return {
+    id: row.id,
     role: row.role,
     content: row.content,
+    places: row.role === "assistant" ? mergePlaces([], row.places ?? []) : [],
     userId: row.user_id ?? null,   // 旧数据没有发送者：留 null，界面不猜
     streaming: false,
   };
@@ -311,11 +337,24 @@ async function refreshProposals() {
 }
 
 async function acceptProposal(item) {
+  if (!["private", "shared"].includes(item.visibility)) {
+    error.value = "无法核实记忆的可见范围，请更新服务后重新提议。";
+    return;
+  }
+  const version = contextVersion;
   try {
     await api.acceptProposal(item.id);
+    if (version !== contextVersion) return;
     pendingProposals.value = pendingProposals.value.filter((one) => one.id !== item.id);
+    // 同一记录的其他替换卡片可能已经失效。
+    if (item.supersedes_id) await refreshProposals();
   } catch (e) {
+    if (version !== contextVersion) return;
     error.value = e.message;
+    if (e.code === "ProposalNotFound" || e.code === "InvalidProfile") {
+      pendingProposals.value = pendingProposals.value.filter((one) => one.id !== item.id);
+      await refreshProposals();
+    }
   }
 }
 
@@ -330,6 +369,9 @@ async function dismissProposal(item) {
 
 /** 进入某个空间：拉列表和成员，然后**开一个新的空会话** */
 async function enterSpace(next) {
+  // 先卸载旧关系的记忆和资料表单，再请求新数据。即便加载失败也不会显示旧内容。
+  page.value = returnPage.value = next ? "today" : "chat";
+  sidebarOpen.value = false;
   members.value = [];
   space.value = next;
   if (!next) {
@@ -345,7 +387,6 @@ async function enterSpace(next) {
   const version = contextVersion;
   await loadSpaceContext();
   if (version !== contextVersion) return;
-  beginNewConversation();
   await refreshProposals();
 }
 
@@ -362,7 +403,6 @@ function beginNewConversation() {
   hasMore.value = false;
   input.value = "";
   tool.value = "";
-  pings.value = 0;
   error.value = "";
   page.value = "chat";
   sidebarOpen.value = false;
@@ -408,8 +448,14 @@ async function ensureConversation(active) {
 
 /** 打开某个页面（侧边栏导航用）。空间资料和记忆要拿最新的共享数据。 */
 async function openPage(next) {
+  if (topLevel.value) returnPage.value = page.value;
+  if (next === "shared" || next === "memory") {
+    memoryTab.value = next === "shared" ? "shared" : "private";
+    next = "memory";
+  }
   sidebarOpen.value = false;
   error.value = "";
+  const version = contextVersion;
   if (next === "profile") {
     try {
       await refreshMe();
@@ -418,9 +464,9 @@ async function openPage(next) {
     }
   }
   if (next === "space" && space.value) {
-    const version = contextVersion;
     try {
       const profile = await api.spaceProfile(space.value.id);
+      if (version !== contextVersion) return;
       await loadSpaceContext();
       if (version !== contextVersion) return;
       space.value = profile;
@@ -429,18 +475,15 @@ async function openPage(next) {
       error.value = e.message;
     }
   }
-  page.value = next;
+  if (version === contextVersion && token.value) page.value = next;
 }
 
-/**
- * 资料页左上角的「返回」：回到聊天/当前空间。
- * 没有空间时聊天页会显示「建空间」引导，正是该回去的地方。
- */
 function goBack() {
-  page.value = "chat";
+  page.value = space.value ? returnPage.value : "chat";
 }
 
 function onProfileUpdated(updated) {
+  if (updated.id !== me.value?.id) return;
   me.value = updated;
   // 花名册里也有一份自己的公开资料，空间资料页要立刻看到新昵称/头像
   members.value = members.value.map((one) =>
@@ -457,6 +500,7 @@ function onProfileUpdated(updated) {
 }
 
 function onSpaceUpdated(updated) {
+  if (updated.id !== space.value?.id) return;
   space.value = { ...space.value, ...updated };
   spaces.value = spaces.value.map((one) => (one.id === updated.id ? space.value : one));
 }
@@ -468,7 +512,7 @@ function onSpaceUpdated(updated) {
  * 前面没有删过行时两者等价，而「已经显示了几条」不用维护第二个计数器。
  */
 async function loadOlder() {
-  if (!conversationId.value || !hasMore.value || loadingOlder.value) return;
+  if (!conversationId.value || !hasMore.value || loadingOlder.value || busy.value) return;
   loadingOlder.value = true;
   error.value = "";
   try {
@@ -476,8 +520,13 @@ async function loadOlder() {
     const id = conversationId.value;
     const older = await api.messages(id, 50, messages.value.length);
     if (version !== contextVersion || id !== conversationId.value) return;
+    const element = scroller.value;
+    const bottom = element && element.scrollHeight - element.scrollTop;
     messages.value = [...older.items.map(toBubble), ...messages.value];
     hasMore.value = older.has_more;
+    await nextTick();
+    if (element && element === scroller.value && id === conversationId.value)
+      element.scrollTop = element.scrollHeight - bottom;
   } catch (e) {
     error.value = e.message;
   } finally {
@@ -485,13 +534,68 @@ async function loadOlder() {
   }
 }
 
-import { parseReminder, scheduleOnce, clearOtherReminders } from "./once.js";
+import { parseReminder, scheduleOnce, clearOtherReminders, timeZoneLabel, pendingOnce, cancelOnce } from "./once.js";
+import { receiptQueue } from "./receipts.js";
 let contextVersion = 0;
 const onceDialog = ref(null);
 const draft = ref(null);
 const onceStatus = ref("");
 const onceError = ref("");
 const savingOnce = ref(false);
+const pendingAlerts = ref([]);
+const pendingError = ref("");
+const cancelling = ref(false);
+const receiptStatus = ref("");
+
+const scheduleEntry = ref(null);
+function showSchedule(mode = "list", text = "") {
+  openDay({ mode, text });
+}
+function openDay(entry) {
+  scheduleEntry.value = entry;
+  openPage("schedule");
+}
+
+function planDeparture(place) {
+  editReminder({ body: ("出发去" + place.name).slice(0, 150), time: "", destination: place.name });
+}
+
+const receipts = receiptQueue(reminderStorage, api.reportActivity, message => {
+  receiptStatus.value = message;
+});
+const reportActivity = receipts.report;
+
+async function refreshPending() {
+  const version = contextVersion;
+  if (!nativeDates || !dateKey.value) return;
+  try {
+    const rows = await pendingOnce(LocalNotifications, dateKey.value);
+    if (version === contextVersion) {
+      pendingAlerts.value = rows;
+      pendingError.value = "";
+    }
+  } catch {
+    if (version === contextVersion) pendingError.value = "未能读取本机提醒，请重试。";
+  }
+}
+
+async function cancelPending(item) {
+  if (cancelling.value) return;
+  const version = contextVersion;
+  const active = () => version === contextVersion;
+  cancelling.value = true;
+  try {
+    const removed = await cancelOnce(LocalNotifications, item, active, dateKey.value);
+    if (!active()) return;
+    if (removed) reportActivity(item.requestId, "cancelled");
+    onceStatus.value = "";
+    await refreshPending();
+  } catch {
+    if (active()) pendingError.value = "取消未确认，请刷新列表后重试。";
+  } finally {
+    cancelling.value = false;
+  }
+}
 
 async function editReminder(value = { body: "", time: "" }) {
   draft.value = value;
@@ -507,12 +611,28 @@ async function confirmOnce() {
   const item = draft.value;
   savingOnce.value = true;
   try {
-    await scheduleOnce(LocalNotifications, item, () => key && version === contextVersion && key === dateKey.value, key);
+    const active = () => key && version === contextVersion && key === dateKey.value;
+    let activity = null;
+    if (item.destination) {
+      const signature = JSON.stringify([item.body.trim(), item.time, timeZoneLabel(item.time)]);
+      if (item.signature !== signature) {
+        item.requestId = crypto.randomUUID();
+        item.signature = signature;
+      }
+      const spaceId = space.value.id;
+      activity = {
+        confirm: data => api.confirmActivity(spaceId, data),
+        report: status => { if (active()) reportActivity(item.requestId, status); },
+      };
+    }
+    const warning = await scheduleOnce(LocalNotifications, { ...item, platform: Capacitor.getPlatform() }, active, key, activity);
     if (version !== contextVersion || !draft.value) return;
-    onceStatus.value = "本机已安排提醒 · " + item.time.replace("T", " ");
+    onceStatus.value = "本机已安排提醒 · " + item.time.replace("T", " ") +
+      (warning ? " · 未获精确闹钟权限，可能延迟" : "");
     if (item.fromChat) input.value = "";
     onceDialog.value.close();
     draft.value = null;
+    refreshPending();
   } catch (e) {
     if (version === contextVersion) onceError.value = e.message || "提醒创建失败，请检查通知权限。";
   } finally {
@@ -522,8 +642,14 @@ async function confirmOnce() {
 
 async function send() {
   const question = input.value.trim();
-  if (!question || busy.value || !space.value) return;
+  if (!question || busy.value || loadingOlder.value || !space.value) return;
   onceStatus.value = "";
+  // 明确的私人指令直接去预览，不进会话历史、模型或地图。
+  const intent = scheduleIntent(question);
+  if (intent) {
+    input.value = "";
+    return showSchedule(intent, question);
+  }
   const reminder = parseReminder(question);
   if (reminder) {
     if (!nativeDates) {
@@ -536,12 +662,10 @@ async function send() {
 
   const version = contextVersion;
   const active = () => version === contextVersion;
-  const locate = allowLocation(question, () =>
-    window.confirm("本次要把设备位置发给后端并通过百度地图找店吗？取消后不读取定位，仍可按资料中的区域搜索。"));
+  const locate = needsLocation(question);
   input.value = "";
   error.value = "";
   tool.value = "";
-  pings.value = 0;
   busy.value = true;
 
   // 新会话先落一条会话记录，再开流。失败就不放气泡：
@@ -565,6 +689,17 @@ async function send() {
   });
   messages.value.push({ role: "assistant", content: "", streaming: true });
   const index = messages.value.length - 1;
+  if (timedDinner(question)) {
+    // 只附在本次本机气泡，既不拼进正文也不传给模型。
+    const bubble = messages.value[index];
+    api.scheduleAssistant(question, deviceZone(), true).then(result => {
+      if (!active()) return;
+      bubble.dining = result.question ? "补充约饭时间"
+        : result.conflicts.length ? "与日程冲突" : "时段空闲";
+    }).catch(() => {
+      if (active()) bubble.dining = "重新检查约饭时段";
+    });
+  }
 
   try {
     // 当前位置或本地找店请求才读取定位。
@@ -596,10 +731,6 @@ async function send() {
           if (!pendingProposals.value.some((one) => one.id === proposal.id)) {
             pendingProposals.value = [...pendingProposals.value, proposal];
           }
-        },
-        onPing: () => {
-          if (!active()) return;
-          pings.value += 1;
         },
       },
       // 点名会话：不传的话后端会「接着最近那个聊」，
@@ -680,10 +811,22 @@ async function recoverTurn(question, active) {
 async function signOut() {
   // 先让后端作废 refresh token，再清界面。顺序反了就拿不到那条 token 了，
   // 它会在服务端活到 30 天后——「退出登录」就成了一句空话。
-  resolveLocation.clear();
   const signedOut = api.logout();
+  clearScreen();
+  await signedOut;
+}
+
+function clearScreen() {
+  resolveLocation.clear();
+  if (!dateKey.value) { syncDates(); reconcileOnce(""); }
   password.value = "";
+  scheduleEntry.value = null;
   token.value = "";
+  spaceName.value = "";
+  input.value = "";
+  error.value = "";
+  busy.value = false;
+  checkedText.value = "";
   space.value = null;
   spaces.value = [];
   me.value = null;
@@ -696,7 +839,6 @@ async function signOut() {
   messages.value = [];
   pendingProposals.value = [];
   registerPhone.value = "";
-  await signedOut;
 }
 
 function scrollToBottom() {
@@ -706,7 +848,9 @@ function scrollToBottom() {
   });
 }
 
-watch([() => messages.value.length, tailLength], scrollToBottom);
+watch([() => messages.value.length, tailLength], () => {
+  if (!loadingOlder.value) scrollToBottom();
+});
 
 import { Capacitor } from "@capacitor/core";
 import { LocalNotifications } from "@capacitor/local-notifications";
@@ -764,6 +908,14 @@ function reconcileOnce(key) {
 }
 watch(dateKey, key => {
   contextVersion++;
+  copied.value = false;
+  dismissed.value = {};
+  loadingOlder.value = false;
+  spaceName.value = "";
+  error.value = "";
+  pendingAlerts.value = [];
+  pendingError.value = "";
+  if (nativeDates) receipts.activate(getApiBase(), key, space.value?.id);
   messages.value = [];
   conversations.value = [];
   conversationId.value = null;
@@ -775,6 +927,7 @@ watch(dateKey, key => {
   tool.value = "";
   onceError.value = "";
   reconcileOnce(key);
+  if (key) refreshPending();
   onceDialog.value?.close();
   draft.value = null;
   onceStatus.value = "";
@@ -785,46 +938,129 @@ watch(dateKey, key => {
   syncDates();
 }, { flush: "sync" });
 watch([space, members, dismissed], () => syncDates(), { deep: true });
-function resumeDates() {
-  if (!document.hidden) syncDates();
+
+// 对方可能已在另一台设备退出，恢复前台时先核对空间，再刷新原生排程。
+// 共享内容所在的页面要同步成员，其他页面只检查空间列表。
+let membershipCheck = 0;
+const offline = ref(globalThis.navigator?.onLine === false);
+const memoryPause = ref("");
+async function syncMembership(resume) {
+  if (!token.value || !me.value) return;
+  const version = contextVersion;
+  const check = ++membershipCheck;
+  const active = () => version === contextVersion && check === membershipCheck;
+  try {
+    const list = await api.mySpaces();
+    if (!active()) return;
+    spaces.value = list;
+    const current = list.find(one => one.id === space.value?.id);
+    if (!current) {
+      if (space.value || list.length) await enterSpace(list[0] ?? null);
+      return;
+    }
+    // 旧空间升级后 ID 不变。服务端停用旧码并清空未经核实的资料时，
+    // 同步更新表单和日期排程。资料没有变化时保留正在编辑的草稿。
+    const resetProfile = current.invite_code === "" &&
+      ["invite_code", "spacename", "anniversary", "description"].some(
+        key => current[key] !== space.value[key],
+      );
+    if (resetProfile) space.value = current;
+    if (!resume && !["memory","today","together"].includes(page.value)) return;
+    const roster = await api.members(current.id);
+    if (!active()) return;
+    if (page.value !== "space") space.value = current;
+    members.value = roster;  // 触发上面的 watch，使用新成员资料重排日期提醒
+    if (!document.hidden && !offline.value) memoryPause.value = "";
+    refreshPending();
+    receipts.flush();
+  } catch (e) {
+    if (active() && page.value === "memory") memoryPause.value = "failed";
+    if (active() && e.status === 401 && !localStorage.getItem("token")) clearScreen();
+  }
 }
+function resumeSession(event) {
+  if (event.type === "offline") offline.value = true;
+  if (event.type === "online") offline.value = false;
+  if (page.value === "memory") memoryPause.value = "checking";
+  if (!offline.value && (event.type === "online" || !document.hidden)) syncMembership(true);
+}
+function onSpaceLost({ detail: spaceId }) {
+  if (!spaceId) return syncMembership(true);
+  if (spaceId === space.value?.id) onLeftSpace(spaceId);
+}
+function onStorageChanged(event) {
+  // 另一个标签页退出或登录时停用本页。原账号正常轮换令牌不影响草稿。
+  if (event.key === null || event.key === "apiBase" ||
+      (event.key === "token" && (!event.oldValue || !event.newValue))) {
+    clearScreen();
+    location.reload();
+  }
+}
+let receivedListener;
 onMounted(() => {
+  if (nativeDates) {
+    receivedListener = LocalNotifications.addListener("localNotificationReceived", n => {
+      if (!dateKey.value || n.extra?.owner !== dateKey.value) return;
+      reportActivity(n.extra.requestId, "received");
+      onceStatus.value = "本机已收到提醒";
+      refreshPending();
+    });
+  }
   if (!token.value) { syncDates(); reconcileOnce(""); }
-  document.addEventListener("visibilitychange", resumeDates);
+  accessEvents.addEventListener("space-lost", onSpaceLost);
+  accessEvents.addEventListener("session-lost", clearScreen);
+  document.addEventListener("visibilitychange", resumeSession);
+  window.addEventListener("online", resumeSession);
+  window.addEventListener("offline", resumeSession);
+  window.addEventListener("storage", onStorageChanged);
 });
-onUnmounted(() => document.removeEventListener("visibilitychange", resumeDates));
+onUnmounted(() => {
+  accessEvents.removeEventListener("space-lost", onSpaceLost);
+  accessEvents.removeEventListener("session-lost", clearScreen);
+  document.removeEventListener("visibilitychange", resumeSession);
+  window.removeEventListener("online", resumeSession);
+  window.removeEventListener("offline", resumeSession);
+  window.removeEventListener("storage", onStorageChanged);
+  receipts.activate();
+  receivedListener?.then(listener => listener.remove());
+});
 
 // 从记忆/资料页切回来时把对话滚到底：不然看到的是很久以前的第一句，
 // 而用户刚离开的地方其实是最新的一句
 watch(page, (next) => {
+  if (next !== "memory") memoryPause.value = "";
+  if (next !== "schedule") scheduleEntry.value = null;
   if (next === "chat") scrollToBottom();
+  if (next === "space") refreshPending();
 });
 
 onMounted(async () => {
   if (!token.value) return;
+  const initialToken = token.value;
   try {
-    await refreshSpaces();
+    if (!await refreshSpaces()) return;
     await refreshMe();
-    // 「每次进入应用默认打开新会话」：这里只选空间、拉历史列表，
-    // **不自动打开最近一个会话**。历史在侧边栏，点哪条才进哪条。
+    // 今日为首页，历史对话只在用户选择后打开。
     await enterSpace(spaces.value[0] ?? null);
     if (!dateKey.value) reconcileOnce("");
   } catch {
-    signOut();
+    if (initialToken === token.value && !me.value) signOut();
   }
 });
 </script>
 
 <template>
-  <main>
+  <main class="lens-app">
     <header>
       <div class="head-left">
-        <button v-if="token" class="menu" aria-label="打开侧边栏" @click="sidebarOpen = true">☰</button>
         <div class="brand">
-          <img src="/apple-touch-icon.png" alt="" />
-          <span>Couple AI</span>
+          <img src="/apple-touch-icon.png?v=insync" alt="" />
+          <span>InSync</span>
         </div>
       </div>
+      <button v-if="token" class="menu" aria-label="打开侧边栏" @click="sidebarOpen = true">
+        <LensIcon name="history" />
+      </button>
       <button v-if="token" class="avatar-btn" aria-label="个人资料" @click="openPage('profile')">
         <img v-if="me?.avatar" :src="me.avatar" alt="我的头像" />
         <span v-else>{{ meInitial }}</span>
@@ -874,6 +1110,7 @@ onMounted(async () => {
           <button :class="{ on: page === 'memory' }" :disabled="!space" @click="openPage('memory')">
             记忆
           </button>
+          <button :class="{ on: page === 'schedule' }" :disabled="!me" @click="showSchedule()">私人日程</button>
           <button :class="{ on: page === 'profile' }" @click="openPage('profile')">个人资料</button>
           <button :class="{ on: page === 'space' }" :disabled="!space" @click="openPage('space')">
             空间资料
@@ -925,7 +1162,7 @@ onMounted(async () => {
           {{
             mode === "login"
               ? "还没有账号？点上面的「注册」。"
-              : "注册成功后会自动登录，并打开一个新会话。加入 Ta 的空间在「个人资料」里。"
+              : "注册后会自动登录，可以创建空间或加入对方的空间。"
           }}
         </p>
         <button v-if="isPackaged" class="ghost small" @click="editServer">
@@ -941,6 +1178,7 @@ onMounted(async () => {
       :space="space"
       :spaces="spaces"
       :members="members"
+      @location-failed="resolveLocation.clear()"
       @updated="onProfileUpdated"
       @back="goBack"
       @joined-space="onJoinedSpace"
@@ -948,25 +1186,25 @@ onMounted(async () => {
       @open-space="openPage('space')"
     />
 
+    <ScheduleView v-else-if="page === 'schedule' && me" :key="me.id" :entry="scheduleEntry" @back="goBack" />
+
+    <DashboardView v-else-if="me && (page === 'today' || page === 'together')" :key="dateKey || me.id"
+      :me="me" :members="members" :space="space" :page="page" :clock="clock" :copied="copied"
+      @navigate="openPage" @schedule="openDay" @copy="copyInvite" />
+
     <!-- ③ 还没有空间 -->
     <section v-else-if="!space" class="centered">
       <div class="auth">
-        <p class="hint">还没有情侣空间。两个人要看到彼此的话，必须待在同一个空间里。</p>
-
         <label>
-          <span>新建一个空间</span>
+          <span>空间名称</span>
           <input v-model="spaceName" placeholder="比如：小明 &amp; 小红" />
         </label>
         <button class="primary line create-space" :disabled="busy" @click="createSpace">创建空间</button>
 
         <div class="divider"><span>或者</span></div>
 
-        <p class="hint">
-          已经有对方的邀请码？去「个人资料」里加入。一个空间只坐两个人，
-          满了就先在「空间资料」退出当前空间。
-        </p>
         <button class="primary line" :disabled="busy" @click="openPage('profile')">
-          去个人资料加入 Ta 的空间
+          用邀请码加入空间
         </button>
 
         <p v-if="error" class="error">{{ error }}</p>
@@ -976,10 +1214,14 @@ onMounted(async () => {
     <!-- ④ 聊天：默认是一个新会话，历史在左侧抽屉 -->
     <section v-else-if="page === 'chat'" class="chat">
       <!-- 空间已经满员（2/2）时邀请码没有意义，不在会话窗口里露出来 -->
-      <button v-if="!spaceFull" class="invite" @click="copyInvite">
+      <button v-if="!spaceFull && space.invite_code" class="invite" @click="copyInvite">
         <span class="invite-name">{{ space.spacename }}</span>
         <span class="invite-code">{{ space.invite_code }}</span>
-        <span class="invite-hint">{{ copied ? "已复制 ✓" : "轻触复制邀请码" }}</span>
+        <span class="invite-hint">{{ copied ? "已复制 ✓" : "复制邀请码" }}</span>
+      </button>
+      <button v-else-if="members.length === 1" class="invite" @click="openPage('space')">
+        <span class="invite-name">{{ space.spacename }}</span>
+        <span class="invite-hint">旧邀请码已停用，查看空间资料</span>
       </button>
 
       <aside v-if="notices.length" class="date-notice" role="status">
@@ -990,19 +1232,22 @@ onMounted(async () => {
         <button
           v-if="hasMore"
           class="older"
-          :disabled="loadingOlder"
+          :disabled="loadingOlder || busy"
           @click="loadOlder"
         >
           {{ loadingOlder ? "读取中…" : "加载更早的消息" }}
         </button>
 
-        <p v-if="!messages.length" class="hint center">
-          这是一个新会话。问点什么吧，比如「今天几号」；以前的对话在左侧「历史」里。
-        </p>
+        <div v-if="!messages.length" class="assistant-welcome">
+          <LensIcon name="spark" :size="36"/>
+          <h2>今天想聊点什么？</h2>
+          <button @click="showSchedule()"><LensIcon name="today"/>查看私人日程</button>
+          <button v-if="spaceFull" @click="openPage('together')"><LensIcon name="us"/>安排双人活动</button>
+        </div>
 
         <div
           v-for="(message, index) in messages"
-          :key="index"
+          :key="message.id ?? ('live-' + index)"
           class="bubble"
           :class="[
             message.role,
@@ -1016,39 +1261,49 @@ onMounted(async () => {
           ></div>
           <template v-else>{{ message.content }}</template>
 
-          <PlaceCards v-if="message.places?.length" :places="message.places" />
+          <PlaceCards v-if="message.places?.length" :places="message.places"
+                      :can-remind="nativeDates && !busy" @depart="planDeparture" @check-dining="showSchedule('dining')" />
+          <button v-if="message.dining" class="dining-check" @click="showSchedule('dining', messages[index - 1]?.content)">
+            {{ message.dining }}
+          </button>
           <span v-if="message.streaming" class="caret">|</span>
         </div>
       </div>
 
       <div v-if="pendingProposals.length" class="proposals">
         <article v-for="item in pendingProposals" :key="item.id" class="proposal">
-          <p class="proposal-title">要不要记进共同记忆？</p>
+          <p class="proposal-title">{{ item.supersedes_id ? "要更新这条记忆吗？" : "要保存为私人记忆吗？" }}</p>
           <p class="proposal-meta">{{ item.about }} · {{ item.category }}</p>
           <p class="proposal-content">{{ item.content }}</p>
-          <p class="hint">记下之后另一半也能在记忆里看到。这个对话只有你能看见。</p>
+          <p v-if="item.visibility !== 'private'" class="hint">{{ item.visibility === "shared" ? "双方和各自的助理可见" : "无法核实可见范围，请更新服务。" }}</p>
           <p v-if="item.note" class="hint">{{ item.note }}</p>
           <div class="proposal-actions">
-            <button class="send" :disabled="busy" @click="acceptProposal(item)">记下</button>
+            <button class="send" :disabled="busy" @click="acceptProposal(item)">{{ item.supersedes_id ? "确认更新" : "记下" }}</button>
             <button class="older" :disabled="busy" @click="dismissProposal(item)">不用</button>
           </div>
         </article>
       </div>
 
       <p v-if="tool" class="status">正在查 {{ toolStatus(tool) }}…</p>
-      <p v-if="pings" class="status faint">心跳 ×{{ pings }}</p>
       <p v-if="error" class="error">{{ error }}</p>
 
       <p v-if="onceStatus" role="status" class="status">{{ onceStatus }}</p>
+      <p v-if="receiptStatus" role="status" class="status">{{ receiptStatus }}</p>
       <dialog ref="onceDialog" class="once" @cancel="savingOnce && $event.preventDefault()">
         <form v-if="draft" @submit.prevent="confirmOnce">
-          <strong>本机提醒</strong>
-          <label>提醒时间<input type="datetime-local" required v-model="draft.time" :disabled="savingOnce" /></label>
+          <header class="once-title">
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 8H4c0-2 2-3 2-8M10 20q2 2 4 0M12 2v1"/>
+            </svg>
+            <strong>{{ draft.destination ? '出发提醒' : '创建提醒' }}</strong><span>仅此一次</span>
+          </header>
+          <strong v-if="draft.destination" class="destination">{{ draft.destination }}</strong>
+          <label>提醒时间 · {{ timeZoneLabel(draft.time) }}<input type="datetime-local" required v-model="draft.time" :disabled="savingOnce" /></label>
           <label>提醒内容<input required v-model="draft.body" maxlength="150" :disabled="savingOnce" /></label>
-          <small>仅在本机提醒一次。退出账号或切换空间会取消提醒。内容可能显示在锁屏上，系统可能延迟送达。</small>
+          <small><template v-if="draft.destination">提醒内容、时间和状态将保存到服务器。</template>退出账号或切换空间会取消本机提醒。</small>
           <p v-if="onceError" role="alert">{{ onceError }}</p>
-          <div><button class="older" type="button" :disabled="savingOnce" @click="onceDialog.close()">取消</button>
-          <button class="send" :disabled="savingOnce">确认创建</button></div>
+          <div class="once-actions"><button type="button" :disabled="savingOnce" @click="onceDialog.close()">取消</button>
+          <button class="primary" :disabled="savingOnce">{{ savingOnce ? "创建中…" : "确认创建" }}</button></div>
         </form>
       </dialog>
       <div class="composer">
@@ -1061,11 +1316,13 @@ onMounted(async () => {
     </section>
 
     <!-- ⑤ 记忆页：这个空间记住了什么。只看当前空间，不串台 -->
-    <MemoryView v-else-if="page === 'memory'" :space="space" :me="me" :members="members" />
+    <MemoryView v-else-if="page === 'memory'" :key="dateKey" :space="space" :me="me" :members="members"
+      :initial-tab="memoryTab" :pause="offline ? 'offline' : memoryPause" />
 
     <!-- ⑥ 空间资料：情侣双方共享的同一份 -->
     <SpaceProfileView
       v-else-if="page === 'space'"
+      :key="dateKey"
       :space="space"
       :members="members"
       :me="me"
@@ -1073,7 +1330,17 @@ onMounted(async () => {
       @left-space="onLeftSpace"
       @back="goBack"
     >
-      <div v-if="nativeDates" class="card">
+      <div v-if="nativeDates" class="card pending-once">
+        <strong>我的待提醒 · 本机</strong>
+        <p v-if="pendingError" role="alert">{{ pendingError }} <button @click="refreshPending">刷新</button></p>
+        <p v-else-if="!pendingAlerts.length">暂无一次性提醒。可以从聊天里的地点卡片设置出发提醒。</p>
+        <div v-for="item in pendingAlerts" :key="item.id" class="pending-row">
+          <div>{{ item.body }}<small>{{ Number.isFinite(item.at) ? new Date(item.at).toLocaleString() : '已安排' }}</small></div>
+          <button type="button" :disabled="cancelling" @click="cancelPending(item)">取消提醒</button>
+        </div>
+        <small v-if="receiptStatus">{{ receiptStatus }}</small>
+      </div>
+      <div v-if="nativeDates" class="card date-settings">
         <strong>本机重要日期通知</strong>
         <p>仅当前账号和空间生效。生日、纪念日前一天和当天北京时间 9 点提醒，同一天合并为一条。每次打开应用会更新未来一年的安排。</p>
         <button type="button" :disabled="requesting" :aria-pressed="alertsOn" @click="toggleDates">
@@ -1082,21 +1349,26 @@ onMounted(async () => {
         <small role="status">{{ alertStatus }}</small>
       </div>
     </SpaceProfileView>
+    <nav v-if="token && me && topLevel" class="lens-nav" aria-label="主导航">
+      <button v-for="[key, icon, label] in sections" :key="key"
+        :aria-current="page === key ? 'page' : undefined" @click="openPage(key)">
+        <LensIcon :name="icon" :size="22"/>{{ label }}
+      </button>
+    </nav>
   </main>
 </template>
 
 <style>
-/* 简约线条风：接近白的底、发丝线、大量留白；
-   唯一的彩色是图标上的蓝→粉渐变，只用在主按钮和光标上。 */
+/* 各业务页与磨砂透镜共用的基础颜色与安全区。 */
 :root {
   color-scheme: light;
-  --bg: #fbfbfc;
-  --ink: #15171a;
-  --muted: #7b838f;
-  --line: #e6e8ec;
-  --line-strong: #d3d7de;
-  --accent-a: #7c8cf8;
-  --accent-b: #f78fb3;
+  --bg: #e5eee7;
+  --ink: #082f2d;
+  --muted: #42615a;
+  --line: #16413625;
+  --line-strong: #16413650;
+  --accent-a: #004c4a;
+  --accent-b: #11716a;
   --gradient: linear-gradient(100deg, var(--accent-a), var(--accent-b));
   /* 打包成 App 后，Capacitor 会用 JS 把真实内边距写进 --safe-area-inset-*；
      浏览器里没有这个变量，就回落到原生 env()。两条都写着才不会贴着状态栏。 */
@@ -1167,7 +1439,7 @@ header {
 }
 .brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .brand img { width: 24px; height: 24px; border-radius: 7px; }
-.brand span { font-size: 15px; font-weight: 500; letter-spacing: .14em; text-transform: uppercase; }
+.brand span { font-size: 16px; font-weight: 600; color: var(--accent-a); }
 
 /* ── 侧边栏：新对话 + 历史会话 + 页面导航 ─────────────────── */
 .sidebar {
@@ -1474,7 +1746,6 @@ button:disabled { opacity: .4; }
 @keyframes blink { 50% { opacity: 0; } }
 
 .status { margin: 0; font-size: 12px; color: var(--accent-a); letter-spacing: .04em; }
-.status.faint { color: var(--muted); }
 .error { margin: 0; font-size: 13px; color: #d9534f; }
 .hint { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.7; }
 .hint.center { text-align: center; padding: 40px 0; }
@@ -1487,6 +1758,7 @@ button:disabled { opacity: .4; }
   padding-top: 10px;
   border-top: 1px solid var(--line);
 }
+.dining-check { display: block; color: var(--accent-a); background: transparent; border: 1px solid var(--line-strong); border-radius: 12px; padding: 8px; margin-top: 10px; font-size: 13px; }
 .composer input { min-width: 0; flex: 1; border-bottom: none; padding: 10px 2px; }
 .send {
   flex: none;
@@ -1543,10 +1815,34 @@ button:disabled { opacity: .4; }
 </style>
 
 <style scoped>
-.once { border: none; border-radius: 18px; width: min(88vw, 380px); margin: auto; padding: 20px; }
-.once::backdrop { background: #17132966; }
-.once form, .once label { display: grid; gap: 12px; min-width: 0; }
-.once input { width: 100%; min-width: 0; box-sizing: border-box; padding: 10px; }
-.once form div { display: flex; justify-content: space-between; }
-.once small { color: #625967; }
+.destination, .pending-row div { overflow-wrap: anywhere; min-width: 0; }
+.pending-row { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  border-top: 1px solid var(--line); padding: 12px 0; font-size: 14px; }
+.pending-row small { display: block; margin-top: 5px; color: var(--muted); }
+.pending-once p, .date-settings p { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.6; }
+.pending-once button, .date-settings button { flex: none; min-height: 44px; font-size: 14px;
+  border: 0; background: transparent; color: #4a51b6; cursor: pointer; }
+.date-settings button { background: #f1f2ff; font-weight: 600; border-radius: 12px; }
+.date-settings small:empty { display: none; }
+.once {
+  width: min(90vw, 384px); max-height: 86dvh; overflow: auto; margin: auto;
+  border: 1px solid var(--line); border-radius: 22px; padding: 22px;
+  color: var(--ink); background: white; box-shadow: 0 16px 60px #15171a24;
+}
+.once::backdrop { background: #15171a55; }
+.once form, .once label { display: grid; gap: 16px; min-width: 0; }
+.once-title { display: flex; align-items: center; gap: 9px; font-size: 18px; }
+.once-title svg { width: 23px; color: var(--accent-a); }
+.once-title span { margin-left: auto; font-size: 12px; color: var(--muted); }
+.once label { gap: 7px; font-size: 13px; font-weight: 600; }
+.once input {
+  width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 12px;
+  padding: 12px; font-size: 15px; font-weight: 400; background: var(--bg); color: var(--ink);
+}
+.once input:focus { outline: 2px solid var(--accent-a); outline-offset: 1px; }
+.once small { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.once-actions { display: grid; grid-template-columns: 1fr 1.6fr; gap: 12px; }
+.once-actions button { min-height: 44px; border-radius: 12px; font-size: 15px; }
+.once-actions button:first-child { color: var(--ink); border: 1px solid var(--line-strong); background: white; }
+.once-actions .primary { background: var(--gradient); color: white; border: none; }
 </style>

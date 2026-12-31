@@ -1,7 +1,6 @@
-"""长期记忆：一段关系里的两个人共享。
+"""长期记忆：私人记录和当前关系内明确共享的记录。
 
-三个动作：看、记、删。删除比别的接口多一层授权——
-不是这个空间的人 403（和别处一样），**是成员却想删别人记的**也 403。
+共享只授予查看权，修改、删除和提议替换均由原记录者操作。
 
 检索部分只在 `retrieve_memories` 一个函数里：从「全取最近 N 条」
 换成「相关的 + 最近的」，调用方一行都没动 —— 接缝留对了。
@@ -11,7 +10,9 @@
 除非数据库本身的写入没提交。
 """
 
-from sqlalchemy import or_
+import hashlib
+import json
+
 from sqlmodel import select
 
 from app.ai import vector_store
@@ -24,9 +25,10 @@ from app.ai.couple_prompt import (
     canonicalize_subject,
     render_memory_line,
 )
-from app.models import CoupleSpace, Memory, MemoryProposal, SpaceMember, User
-from app.services.errors import InvalidProfile, MemoryNotFound, NotMemoryOwner, ProposalNotFound
-from app.services.space_service import require_membership
+from app.models import Memory, MemoryProposal, MemoryReplacement, SpaceMember, User
+from app.services.errors import InvalidProfile, MemoryConflict, MemoryNotFound, NotMemoryOwner, ProposalNotFound
+from app.services.memory_access import indexable_memories, visible_memories, visible_proposals
+from app.services.space_service import require_conversation_member, require_membership
 
 CATEGORIES = ("饮食", "纪念日", "喜好", "习惯", "其他")
 MEMORY_CONTENT_MAX = 500
@@ -49,8 +51,7 @@ def list_memories(session, *, user_id: int, space_id: int) -> list[Memory]:
     """这个空间记住的全部内容，最近的在前。"""
     require_membership(session, user_id=user_id, space_id=space_id)
     return session.exec(
-        select(Memory)
-        .where(Memory.space_id == space_id)
+        visible_memories(space_id, user_id)
         .order_by(Memory.created_at.desc(), Memory.id.desc())
     ).all()
 
@@ -80,13 +81,14 @@ def add_memory(
     category: str = "其他",
     subject: str = SUBJECT_UNSPECIFIED,
     subject_user_id: int | None = None,
+    visibility: str = "private",
 ) -> Memory:
     """记一条。记住是谁记的——删除权限靠这个字段。
 
     `subject` 不传就是 unspecified：老接口和老数据都不假装这条是关于某一个人的。
     显式选了「我 / 对方 / 我们俩」时，锚点是当前这个用户。
     """
-    require_membership(session, user_id=user_id, space_id=space_id)
+    require_membership(session, user_id=user_id, space_id=space_id, for_write=True)
     text = (content or "").strip()
     if not text:
         raise InvalidProfile("记忆内容不能为空")
@@ -94,17 +96,25 @@ def add_memory(
         raise InvalidProfile(f"记忆最多 {MEMORY_CONTENT_MAX} 个字")
 
     chosen = _clean_subject(subject)
-    anchor = None
-    if chosen in (SUBJECT_SELF, SUBJECT_PARTNER, SUBJECT_BOTH):
-        anchor = user_id if subject_user_id is None else subject_user_id
+    if subject_user_id is not None and subject_user_id != user_id:
+        raise InvalidProfile("记忆主体必须以记录者为参照")
+    anchor = None if chosen == SUBJECT_UNSPECIFIED else user_id
+    category = _clean_category(category)
+    kind, existing = find_memory_match(
+        session, space_id=space_id, user_id=user_id, subject=chosen, category=category, content=text, visibility=visibility,
+    )
+    if kind == "duplicate":
+        session.commit()
+        return existing
 
     memory = Memory(
         space_id=space_id,
         content=text,
-        category=_clean_category(category),
+        category=category,
         created_by=user_id,
         subject=chosen,
         subject_user_id=anchor,
+        visibility=visibility,
     )
     session.add(memory)
     session.commit()
@@ -112,7 +122,29 @@ def add_memory(
     return memory
 
 
-def delete_memory(session, *, user_id: int, memory_id: int) -> None:
+def _visible_memory(session, space_id: int, memory_id: int, user_id: int, *, lock=False) -> Memory | None:
+    query = visible_memories(space_id, user_id).where(Memory.id == memory_id)
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    return session.exec(query).first()
+
+
+def _require_memory(session, user_id: int, memory_id: int, expected: str | None) -> Memory:
+    space_id = session.exec(select(Memory.space_id).where(Memory.id == memory_id)).first()
+    if space_id is not None:
+        require_membership(session, user_id=user_id, space_id=space_id, for_write=True)
+        row = _visible_memory(session, space_id, memory_id, user_id, lock=True)
+        if row is not None:
+            if row.created_by != user_id:
+                raise NotMemoryOwner("只能修改或删除自己记下的内容")
+            # 在关系写锁及记录锁内校验，只接受页面读到的那个强版本。
+            if expected != row.etag:
+                raise MemoryConflict("记忆已变化或缺少版本，请刷新后重新确认。旧版客户端请升级。")
+            return row
+    raise MemoryNotFound(f"记忆 {memory_id} 不存在")
+
+
+def delete_memory(session, *, user_id: int, memory_id: int, expected: str | None) -> None:
     """删一条。**只有记录的那个人能删。**
 
     三步都是安全边界，顺序不能换：
@@ -120,22 +152,17 @@ def delete_memory(session, *, user_id: int, memory_id: int) -> None:
       ② 不是这个空间的成员 → 403（连「这条记忆存在」都不该让外人知道）
       ③ 是成员，但不是记录者 → 403
     """
-    memory = session.get(Memory, memory_id)
-    if memory is None:
-        raise MemoryNotFound(f"记忆 {memory_id} 不存在")
-
-    require_membership(session, user_id=user_id, space_id=memory.space_id)
-
-    if memory.created_by != user_id:
-        raise NotMemoryOwner(f"记忆 {memory_id} 不是你记的，不能删")
+    memory = _require_memory(session, user_id, memory_id, expected)
 
     # 提议表用外键指着这条。先摘掉，否则开了外键的库删不掉。
     for proposal in session.exec(
         select(MemoryProposal).where(
             (MemoryProposal.supersedes_id == memory_id) | (MemoryProposal.memory_id == memory_id)
-        )
+        ).with_for_update().execution_options(populate_existing=True)
     ).all():
         if proposal.supersedes_id == memory_id:
+            if proposal.status == "pending":
+                proposal.status = "expired"
             proposal.supersedes_id = None
         if proposal.memory_id == memory_id:
             proposal.memory_id = None
@@ -156,13 +183,13 @@ def _sync_index(session, *, space_id: int) -> None:
     （脚本、测试、手改数据、进程在 commit 和索引之间崩掉）都会留下
     永久性的检索缺失，而且**不报错**。派生数据能重建，就应该允许它不一致。
     """
-    rows = session.exec(select(Memory).where(Memory.space_id == space_id)).all()
-    if {row.id for row in rows} != vector_store.ids_for_space(space_id):
-        vector_store.replace_space(space_id, rows)
+    ids = session.exec(indexable_memories(space_id).with_only_columns(Memory.id)).all()
+    if set(ids) != vector_store.ids_for_space(space_id):
+        _reindex(session, space_id)
 
 
 def retrieve_memories(
-    session, *, space_id: int, query: str, limit: int = MEMORY_CONTEXT_LIMIT
+    session, *, space_id: int, query: str, viewer_id: int | None = None, limit: int = MEMORY_CONTEXT_LIMIT
 ) -> list[Memory]:
     """要拼进 prompt 的记忆：**相关的 k 条 ∪ 最近的 N 条**。
 
@@ -176,25 +203,25 @@ def retrieve_memories(
 
     `limit` 是最后的成本闸门，不是检索参数。并集通常 10 条以内，够不着它。
     """
+    base = visible_memories(space_id, viewer_id)
+    candidates = set(session.exec(base.with_only_columns(Memory.id)).all())
+    if not candidates:
+        # 删除最后一条之后仍清理残留向量。无可读记录时不加载其他人的正文。
+        if viewer_id is not None and session.exec(select(SpaceMember.id).where(
+            SpaceMember.space_id == space_id, SpaceMember.user_id == viewer_id,
+        )).first() is not None:
+            remaining = indexable_memories(space_id).with_only_columns(Memory.id).limit(1)
+            if session.exec(remaining).first() is None and vector_store.ids_for_space(space_id):
+                vector_store.replace_space(space_id, [])
+        return []
     _sync_index(session, space_id=space_id)
-
-    picked = [
-        row
-        for row in (session.get(Memory, memory_id) for memory_id in vector_store.search(space_id, query, MEMORY_TOP_K))
-        if row is not None and row.space_id == space_id
-    ]
-
+    ids = vector_store.search(space_id, query, MEMORY_TOP_K, candidates)
+    # 索引仅排序。排序期间可能撤回或删除，取正文时重新按授权过滤。
+    rows = session.exec(base.order_by(Memory.created_at.desc(), Memory.id.desc())).all()
+    allowed = {row.id: row for row in rows}
+    picked = [allowed[mid] for mid in dict.fromkeys(ids) if mid in allowed]
     seen = {row.id for row in picked}
-    recent = session.exec(
-        select(Memory)
-        .where(Memory.space_id == space_id)
-        .order_by(Memory.created_at.desc(), Memory.id.desc())
-        .limit(MEMORY_RECENT_N)
-    ).all()
-    for row in recent:
-        if row.id not in seen:
-            picked.append(row)
-            seen.add(row.id)
+    picked.extend(row for row in rows[:MEMORY_RECENT_N] if row.id not in seen)
 
     return picked[:limit]
 
@@ -203,50 +230,46 @@ def _compact(text: str) -> str:
     return "".join(ch for ch in (text or "").strip().lower() if not ch.isspace())
 
 
-def _core(text: str) -> str:
-    for token in ("不", "没", "别", "现在", "了"):
-        text = text.replace(token, "")
-    return text
+def _subject_key(subject, anchor, author, members):
+    """self / partner 从各自的说话视角换算到同一个实际成员。"""
+    if subject == SUBJECT_SELF and anchor in members:
+        return ("user", anchor)
+    if subject == SUBJECT_PARTNER and anchor in members and len(members) == 2:
+        return ("user", next(uid for uid in members if uid != anchor))
+    if subject == SUBJECT_BOTH:
+        return ("both", None)
+    if subject == SUBJECT_UNSPECIFIED:
+        return ("unspecified", author)
+    return None
 
 
-def _bigrams(text: str) -> set[str]:
-    if len(text) < 2:
-        return {text} if text else set()
-    return {text[i : i + 2] for i in range(len(text) - 1)}
-
-
-def find_memory_match(session, *, space_id: int, content: str) -> tuple[str, Memory | None]:
-    """同一空间里有没有已经记过的、或该被这条新说法替换的记忆。
-
-    duplicate：去掉空白后完全一样，确认时不另插一行。
-    update：一句话包着另一句，或去掉「不/没」之后是同一件事（口味变了）。
-    new：没有能对上的。
-    """
+def find_memory_match(
+    session, *, space_id: int, content: str, user_id: int, subject: str,
+    category: str, exclude_id: int | None = None, visibility: str = "private",
+) -> tuple[str, Memory | None]:
+    """同关系、同实际对象、同类别才查重。文字相近不代表可以覆盖。"""
+    members = set(session.exec(select(SpaceMember.user_id).where(
+        SpaceMember.space_id == space_id
+    )).all())
+    key = _subject_key(subject, user_id, user_id, members)
+    if user_id not in members or key is None:
+        raise InvalidProfile("无法确定记忆对象，请确认对方已加入空间")
     target = _compact(content)
-    rows = session.exec(select(Memory).where(Memory.space_id == space_id)).all()
+    if visibility not in ("private", "shared"):
+        raise InvalidProfile("无效的记忆可见范围")
+    if visibility == "shared" and len(members) != 2:
+        raise InvalidProfile("请等对方加入后再共享")
+    query = visible_memories(space_id, user_id).where(
+        Memory.category == category, Memory.visibility == visibility, Memory.created_by == user_id
+    )
+    if exclude_id is not None:
+        query = query.where(Memory.id != exclude_id)
+    # 写操作已锁住空间。MySQL 下也要用当前读，避免前面建立的快照漏掉刚确认的记录。
+    rows = session.exec(query.order_by(Memory.id).with_for_update().execution_options(populate_existing=True))
     for row in rows:
-        if target and _compact(row.content) == target:
+        if (target and _compact(row.content) == target and
+                _subject_key(row.subject, row.subject_user_id, row.created_by, members) == key):
             return "duplicate", row
-
-    target_core = _core(target)
-    best: Memory | None = None
-    best_score = 0.0
-    target_grams = _bigrams(target)
-    for row in rows:
-        other = _compact(row.content)
-        if len(other) >= 4 and len(target) >= 4 and (other in target or target in other):
-            return "update", row
-        other_core = _core(other)
-        if len(target_core) >= 4 and target_core == other_core and target != other:
-            return "update", row
-        other_grams = _bigrams(other)
-        if target_grams and other_grams:
-            score = len(target_grams & other_grams) / len(target_grams | other_grams)
-            if score > best_score:
-                best_score = score
-                best = row
-    if best is not None and best_score >= 0.55:
-        return "update", best
     return "new", None
 
 
@@ -303,6 +326,8 @@ def describe_memory(session, memory: Memory, *, viewer_id: int) -> dict:
     )
     return {
         "id": memory.id,
+        "etag": memory.etag,
+        "visibility": memory.visibility,
         "content": memory.content,
         "category": memory.category,
         "created_by": memory.created_by,
@@ -322,64 +347,79 @@ def describe_memory(session, memory: Memory, *, viewer_id: int) -> dict:
 
 def _reindex(session, space_id: int) -> None:
     """正文改了，id 集合却没变，按需对齐发现不了。更新之后整份重建。"""
-    rows = session.exec(select(Memory).where(Memory.space_id == space_id)).all()
+    rows = session.exec(indexable_memories(space_id)).all()
     vector_store.replace_space(space_id, rows)
 
 
-def update_memory(session, *, user_id: int, memory_id: int, changes: dict) -> Memory:
-    """改一条。空间里的两个人都能改：口味变化不一定是记录者先发现的。
-
-    删除仍只有记录者能删，这条边界不动。
-    """
-    memory = session.get(Memory, memory_id)
-    if memory is None:
-        raise MemoryNotFound(f"记忆 {memory_id} 不存在")
-    require_membership(session, user_id=user_id, space_id=memory.space_id)
-
-    if "content" in changes:
-        text = (changes["content"] or "").strip()
-        if not text:
-            raise InvalidProfile("记忆内容不能为空")
-        if len(text) > MEMORY_CONTENT_MAX:
-            raise InvalidProfile(f"记忆最多 {MEMORY_CONTENT_MAX} 个字")
-        memory.content = text
-    if "category" in changes:
-        memory.category = _clean_category(changes["category"])
-    if "subject" in changes:
-        chosen = _clean_subject(changes["subject"])
-        memory.subject = chosen
-        memory.subject_user_id = None if chosen == SUBJECT_UNSPECIFIED else user_id
+def update_memory(session, *, user_id: int, memory_id: int, changes: dict, expected: str | None) -> Memory:
+    """只有原记录者可编辑。先核对修改后的完整内容，再改 ORM 行。"""
+    memory = _require_memory(session, user_id, memory_id, expected)
+    text = (changes.get("content", memory.content) or "").strip()
+    if not text or len(text) > MEMORY_CONTENT_MAX:
+        raise InvalidProfile(f"记忆内容应为 1–{MEMORY_CONTENT_MAX} 个字")
+    category = _clean_category(changes.get("category", memory.category))
+    subject = _clean_subject(changes.get("subject", memory.subject))
+    visibility = changes.get("visibility", memory.visibility)
+    kind, _ = find_memory_match(
+        session, space_id=memory.space_id, user_id=user_id, content=text,
+        category=category, subject=subject, exclude_id=memory_id, visibility=visibility,
+    )
+    if kind == "duplicate" and visibility == memory.visibility:
+        raise InvalidProfile("这个对象已有相同记忆")
+    content_changed = memory.content != text
+    memory.revision += 1
+    memory.visibility = visibility
+    memory.content = text
+    memory.category = category
+    memory.subject = subject
+    memory.subject_user_id = None if subject == SUBJECT_UNSPECIFIED else user_id
 
     session.add(memory)
     session.commit()
     session.refresh(memory)
-    _reindex(session, memory.space_id)
+    if content_changed:
+        _reindex(session, memory.space_id)
     return memory
 
 
-def _as_int(value) -> int:
-    if value in (None, "", False):
-        return 0
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return 0
+def _can_replace(row, user_id, subject, category):
+    # 同一记录者视角下，主体枚举必须一致。提议不能改变原记录归属。
+    return (
+        row is not None and row.created_by == user_id and row.subject == subject
+        and row.subject_user_id == user_id and row.category == category
+    )
 
 
-def _proposal_note(session, proposal: MemoryProposal) -> str:
-    if proposal.supersedes_id:
-        old = session.get(Memory, proposal.supersedes_id)
-        if old is not None:
-            return f"原来记的是「{old.content}」，确认后改成这条。"
-    return ""
+def _fingerprint(proposal, row):
+    data = [
+        proposal.id, proposal.space_id, proposal.proposed_by, proposal.subject, proposal.category,
+        proposal.content, row.id, row.etag, row.created_by, row.subject, row.subject_user_id, row.category, row.content,
+    ]
+    return hashlib.sha256(json.dumps(data, ensure_ascii=False).encode()).hexdigest()
+
+
+def _replacement_target(session, proposal, *, lock=False):
+    """列表、卡片与确认共用校验。旧版没有原文版本的覆盖提议不可继续执行。"""
+    version = session.get(MemoryReplacement, proposal.id)
+    if proposal.supersedes_id is None:
+        if version is None:
+            return None
+    elif version is not None:
+        old = _visible_memory(session, proposal.space_id, proposal.supersedes_id, proposal.proposed_by, lock=lock)
+        if (_can_replace(old, proposal.proposed_by, proposal.subject, proposal.category)
+                and version.fingerprint == _fingerprint(proposal, old)):
+            return old
+    raise ProposalNotFound("原记忆已变化，请重新提议")
 
 
 def proposal_payload(session, proposal: MemoryProposal, *, viewer_id: int) -> dict:
     viewer_name, partner_id, partner_name = viewer_names(
         session, space_id=proposal.space_id, viewer_id=viewer_id
     )
+    old = _replacement_target(session, proposal)
     return {
         "id": proposal.id,
+        "visibility": old.visibility if old else "private",
         "content": proposal.content,
         "category": proposal.category,
         "subject": proposal.subject,
@@ -391,7 +431,7 @@ def proposal_payload(session, proposal: MemoryProposal, *, viewer_id: int) -> di
             partner_id=partner_id,
             partner_name=partner_name,
         ),
-        "note": _proposal_note(session, proposal),
+        "note": f"原来记的是「{old.content}」，确认后改成这条。" if old else "",
         "supersedes_id": proposal.supersedes_id,
         "status": proposal.status,
     }
@@ -400,6 +440,12 @@ def proposal_payload(session, proposal: MemoryProposal, *, viewer_id: int) -> di
 def submit_proposal(session, *, user_id: int, space_id: int, conversation_id: int | None, args: dict, sink: list) -> str:
     """模型调用 propose_memory 时落一条待确认记录。不写 memories。"""
     require_membership(session, user_id=user_id, space_id=space_id)
+    if conversation_id is not None:
+        conversation = require_conversation_member(
+            session, user_id=user_id, conversation_id=conversation_id
+        )
+        if conversation.space_id != space_id:
+            raise ProposalNotFound("提议来源不属于当前空间")
     content = str((args or {}).get("content") or "").strip()
     if not content:
         return "提议失败：没有内容。不要说已经记下了。"
@@ -417,18 +463,47 @@ def submit_proposal(session, *, user_id: int, space_id: int, conversation_id: in
     except InvalidProfile:
         category = "其他"
 
-    kind, match = find_memory_match(session, space_id=space_id, content=content)
-    if kind == "duplicate" and match is not None:
-        return f"这条已经记下了（#{match.id}）：{match.content}。不要再提议，也不要说又记了一遍。"
+    require_membership(session, user_id=user_id, space_id=space_id, for_write=True)
+    try:
+        kind, match = find_memory_match(
+            session, space_id=space_id, user_id=user_id, subject=subject, category=category, content=content,
+        )
+    except InvalidProfile:
+        session.rollback()
+        return "提议失败：无法确定记忆对象，请先确认对方已加入。不要说已经记下了。"
+    if kind == "duplicate":
+        # 后面还有模型调用，不能让重复提议一直占着空间写锁。
+        result = f"这条已经记下了（#{match.id}）：{match.content}。不要再提议，也不要说又记了一遍。"
+        session.commit()
+        return result
 
     supersedes = None
-    pointed = _as_int((args or {}).get("supersedes_id"))
-    if pointed:
-        row = session.get(Memory, pointed)
-        if row is not None and row.space_id == space_id:
-            supersedes = row
-    if supersedes is None and kind == "update":
-        supersedes = match
+    pointed = (args or {}).get("supersedes_id")
+    if isinstance(pointed, int) and not isinstance(pointed, bool) and 0 < pointed < 2**63:
+        old = _visible_memory(session, space_id, pointed, user_id, lock=True)
+        if _can_replace(old, user_id, subject, category):
+            supersedes = old
+
+    target_id = supersedes.id if supersedes is not None else None
+    # 只复用本人的同一来源、同一操作，避免给其他会话绑定错误的提议来源。
+    pending = session.exec(
+        visible_proposals(space_id=space_id, user_id=user_id).where(
+            MemoryProposal.conversation_id == conversation_id,
+            MemoryProposal.status == "pending", MemoryProposal.subject == subject,
+            MemoryProposal.category == category, MemoryProposal.supersedes_id == target_id,
+        ).with_for_update().execution_options(populate_existing=True)
+    ).all()
+    for previous in pending:
+        if _compact(previous.content) != _compact(content):
+            continue
+        try:
+            payload = proposal_payload(session, previous, viewer_id=user_id)
+        except ProposalNotFound:
+            continue
+        session.commit()
+        if not any(item["id"] == payload["id"] for item in sink):
+            sink.append(payload)
+        return "已有完全相同的待确认卡片，请等待确认，不要说已经记下了。"
 
     proposal = MemoryProposal(
         space_id=space_id,
@@ -437,75 +512,85 @@ def submit_proposal(session, *, user_id: int, space_id: int, conversation_id: in
         content=content,
         category=category,
         subject=subject,
-        supersedes_id=supersedes.id if supersedes is not None else None,
+        supersedes_id=target_id,
     )
     session.add(proposal)
-    session.commit()
-    session.refresh(proposal)
+    session.flush()
+    if supersedes is not None:
+        session.add(MemoryReplacement(
+            proposal_id=proposal.id, fingerprint=_fingerprint(proposal, supersedes),
+        ))
+        session.flush()
     payload = proposal_payload(session, proposal, viewer_id=user_id)
+    session.commit()
     sink.append(payload)
     extra = ""
     if payload["note"]:
         extra = payload["note"] + "用一句话说你会改原来那条，不要说已经记下了。"
     else:
         extra = "用一句口语问要不要记下。不要复述「还没写入」或「确认后才会记下」，也不要说已经记下了。"
-    return f"内部：待确认 #{proposal.id}，内容是「{content}」。界面上已有确认卡片。{extra}"
+    return f"内部：待确认 #{payload['id']}，内容是「{content}」。界面上已有确认卡片。{extra}"
 
 
 def list_open_proposals(session, *, user_id: int, space_id: int) -> list[MemoryProposal]:
     require_membership(session, user_id=user_id, space_id=space_id)
-    return list(
-        session.exec(
-            select(MemoryProposal)
-            .where(
-                MemoryProposal.space_id == space_id,
-                MemoryProposal.status == "pending",
-                MemoryProposal.proposed_by == user_id,
-            )
-            .order_by(MemoryProposal.id)
-        ).all()
-    )
+    rows = session.exec(
+        visible_proposals(space_id=space_id, user_id=user_id)
+        .where(MemoryProposal.status == "pending").order_by(MemoryProposal.id)
+    ).all()
+    valid = []
+    for proposal in rows:
+        try:
+            _replacement_target(session, proposal)
+        except ProposalNotFound:
+            continue
+        valid.append(proposal)
+    return valid
+
+
+def _require_proposal(session, user_id: int, proposal_id: int) -> MemoryProposal:
+    space_id = session.exec(select(MemoryProposal.space_id).where(
+        MemoryProposal.id == proposal_id, MemoryProposal.proposed_by == user_id
+    )).first()
+    if space_id is not None:
+        require_membership(session, user_id=user_id, space_id=space_id, for_write=True)
+        row = session.exec(visible_proposals(space_id=space_id, user_id=user_id).where(
+            MemoryProposal.id == proposal_id
+        ).with_for_update().execution_options(populate_existing=True)).first()
+        if row is not None:
+            return row
+    raise ProposalNotFound(f"提议 {proposal_id} 不存在")
 
 
 def accept_proposal(session, *, user_id: int, proposal_id: int) -> tuple[Memory, str]:
     """用户确认之后才写入。重复确认不会再插一行。"""
-    proposal = session.get(MemoryProposal, proposal_id)
-    if proposal is None or proposal.proposed_by != user_id:
-        raise ProposalNotFound(f"提议 {proposal_id} 不存在")
-    require_membership(session, user_id=user_id, space_id=proposal.space_id)
+    proposal = _require_proposal(session, user_id, proposal_id)
     if proposal.status == "accepted" and proposal.memory_id:
-        existing = session.get(Memory, proposal.memory_id)
+        existing = _visible_memory(session, proposal.space_id, proposal.memory_id, user_id, lock=True)
         if existing is not None:
             return existing, "duplicate"
-    if proposal.status != "pending":
+    if proposal.status not in ("pending", "duplicate"):
         raise InvalidProfile("这条提议已经处理过了")
 
-    supersedes = None
-    if proposal.supersedes_id:
-        row = session.get(Memory, proposal.supersedes_id)
-        if row is not None and row.space_id == proposal.space_id:
-            supersedes = row
-    kind, match = find_memory_match(session, space_id=proposal.space_id, content=proposal.content)
+    supersedes = _replacement_target(session, proposal, lock=True)
+    kind, match = find_memory_match(
+        session, space_id=proposal.space_id, user_id=user_id, subject=proposal.subject,
+        category=proposal.category, content=proposal.content,
+        visibility=supersedes.visibility if supersedes else "private",
+    )
+    if kind == "duplicate":
+        # 查到的记录可能由另一方写入。当前提议没有贡献正文，不能成为它的来源。
+        proposal.status = "duplicate"
+        session.commit()
+        return match, "duplicate"
+    if proposal.status == "duplicate":
+        raise ProposalNotFound("已处理过的记忆发生了变化，请重新提议")
 
-    action = "created"
+    # 只执行卡片展示过的替换。确认期间出现的相似记录不改变原提议的操作。
     if supersedes is not None:
+        supersedes.revision += 1
         supersedes.content = proposal.content
-        supersedes.category = proposal.category
-        supersedes.subject = proposal.subject
-        supersedes.subject_user_id = proposal.proposed_by
-        session.add(supersedes)
         memory = supersedes
-        action = "updated"
-    elif kind == "duplicate" and match is not None:
-        memory = match
-        action = "duplicate"
-    elif kind == "update" and match is not None:
-        match.content = proposal.content
-        match.category = proposal.category
-        match.subject = proposal.subject
-        match.subject_user_id = proposal.proposed_by
-        session.add(match)
-        memory = match
         action = "updated"
     else:
         memory = Memory(
@@ -531,19 +616,9 @@ def accept_proposal(session, *, user_id: int, proposal_id: int) -> tuple[Memory,
 
 
 def dismiss_proposal(session, *, user_id: int, proposal_id: int) -> None:
-    proposal = session.get(MemoryProposal, proposal_id)
-    if proposal is None or proposal.proposed_by != user_id:
-        raise ProposalNotFound(f"提议 {proposal_id} 不存在")
-    require_membership(session, user_id=user_id, space_id=proposal.space_id)
+    proposal = _require_proposal(session, user_id, proposal_id)
     if proposal.status != "pending":
         raise InvalidProfile("这条提议已经处理过了")
     proposal.status = "dismissed"
     session.add(proposal)
     session.commit()
-
-
-def space_anniversary(session, space_id: int) -> str:
-    space = session.get(CoupleSpace, space_id)
-    if space is None:
-        return ""
-    return space.anniversary or ""

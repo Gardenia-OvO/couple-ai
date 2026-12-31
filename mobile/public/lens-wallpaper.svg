@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 394 750" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="ls-jade" x1="0" y1=".84" x2=".89" y2=".2">
+          <stop stop-color="#006962"/><stop offset=".28" stop-color="#4ba896"/><stop offset=".58" stop-color="#b7ddc7"/><stop offset="1" stop-color="#fff2dd"/>
+        </linearGradient>
+        <linearGradient id="ls-sun" x1=".25" y1="1" x2=".75" y2=".03">
+          <stop stop-color="#c68232"/><stop offset=".28" stop-color="#ffc474"/><stop offset=".59" stop-color="#ffe8be"/><stop offset=".87" stop-color="#fbb363"/><stop offset="1" stop-color="#fff2dd"/>
+        </linearGradient>
+        <linearGradient id="ls-pearl" x1=".04" y1=".16" x2=".88" y2=".7">
+          <stop stop-color="#fffff8" stop-opacity=".86"/><stop offset=".22" stop-color="#fffce2" stop-opacity=".17"/><stop offset=".72" stop-color="#fffaf2" stop-opacity=".04"/><stop offset="1" stop-color="#fffff7" stop-opacity=".75"/>
+        </linearGradient>
+        <radialGradient id="ls-peach" cx=".22" cy=".14" r=".96">
+          <stop stop-color="#fff9de"/><stop offset=".5" stop-color="#ffd798"/><stop offset=".82" stop-color="#ffba64"/><stop offset=".96" stop-color="#ffe3a4"/><stop offset="1" stop-color="#fffae9"/>
+        </radialGradient>
+        <filter id="ls-mist" x="-70%" y="-60%" width="240%" height="220%"><feGaussianBlur stdDeviation="24"/></filter>
+        <filter id="ls-soft" x="-20%" y="-30%" width="140%" height="160%"><feGaussianBlur stdDeviation="5"/></filter>
+      </defs>
+      <g filter="url(#ls-mist)">
+        <ellipse cx="73" cy="239" rx="213" ry="114" fill="#ffc36e" opacity=".36"/>
+        <ellipse cx="51" cy="536" rx="116" ry="183" fill="#89ccaf" opacity=".75"/>
+        <ellipse cx="349" cy="566" rx="122" ry="172" fill="#ffd284" opacity=".73"/>
+        <ellipse cx="283" cy="12" rx="106" ry="96" fill="#ffd595" opacity=".8"/>
+      </g>
+      <g opacity=".78">
+        <path d="M267 -40C310 51 173 155 129 187C273 173 408 92 428 -32Z" fill="url(#ls-pearl)"/>
+        <path d="M443 -37C412 148 227 115 11 293S-95 570-74 580C77 387 274 287 450 289Z" fill="url(#ls-jade)" opacity=".76"/>
+        <path d="M443 -37C412 148 227 115 11 293S-95 570-74 580" fill="none" stroke="url(#ls-pearl)" stroke-width="3"/>
+        <path d="M431 8C378 153 191 139 -67 393" fill="none" stroke="url(#ls-pearl)" stroke-width="12" filter="url(#ls-soft)"/>
+        <circle cx="273" cy="164" r="47" fill="url(#ls-peach)" opacity=".72"/>
+        <path d="M480 59C455 156 416 188 343 256S206 428 232 553C333 527 388 388 462 361Z" fill="url(#ls-sun)" opacity=".92"/>
+        <path d="M480 59C455 156 416 188 343 256S206 428 232 553" fill="none" stroke="url(#ls-pearl)" stroke-width="3"/>
+        <path d="M-131 222Q49 399 365 369Q201 577 5 656Z" fill="url(#ls-pearl)" opacity=".87"/>
+      </g>
+      <path d="M-48 807C-37 681 131 638 200 531C265 430 209 310 474 208L459 593Q314 840-48 807Z" fill="url(#ls-sun)" opacity=".53"/>
+      <path d="M-48 807C-37 681 131 638 200 531C265 430 209 310 474 208" fill="none" stroke="url(#ls-pearl)" stroke-width="3"/>
+      <path d="M-61 755C-12 625 95 615 130 553C184 456 154 379 372 308C230 483 364 627 145 771Z" fill="url(#ls-pearl)" opacity=".88"/>
+      <path d="M-83 750C-35 594 77 578 124 469C145 417 148 354 222 307C126 314 25 358 -51 424Z" fill="url(#ls-jade)" opacity=".95"/>
+      <path d="M-83 750C-35 594 77 578 124 469C145 417 148 354 222 307" fill="none" stroke="url(#ls-pearl)" stroke-width="3"/>
+      <path d="M-61 792C-53 626 111 635 171 481Q180 586 125 652Q64 723 79 795Z" fill="url(#ls-jade)" opacity=".8"/>
+      <path d="M-35 735C0 641 113 624 168 490" fill="none" stroke="url(#ls-pearl)" stroke-width="8" filter="url(#ls-soft)"/>
+      <path d="M67 797C247 566 319 785 453 432L473 794Z" fill="url(#ls-jade)" opacity=".81"/>
+      <path d="M67 797C247 566 319 785 453 432" fill="none" stroke="url(#ls-pearl)" stroke-width="4"/>
+      <path d="M134 798Q193 732 308 706T456 602V796Z" fill="url(#ls-pearl)" opacity=".85"/>
+    </svg>

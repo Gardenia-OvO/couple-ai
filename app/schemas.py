@@ -1,9 +1,12 @@
 """接口的请求体和响应体"""
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import StrictFloat
-from sqlmodel import SQLModel
+from sqlmodel import Field, SQLModel
+
+Visibility = Literal["private", "shared"]
 
 
 class LocationRequest(SQLModel):
@@ -33,6 +36,7 @@ class ProposalOut(SQLModel):
     content: str
     category: str
     subject: str
+    visibility: Visibility
     about: str
     note: str
     supersedes_id: int | None = None
@@ -118,6 +122,7 @@ class MessageOut(SQLModel):
     role: str
     content: str
     user_id: int | None = None
+    places: list[dict] = Field(default_factory=list)
     created_at: datetime
 
 
@@ -217,6 +222,7 @@ class CreateMemoryRequest(SQLModel):
     content: str
     category: str = "其他"
     subject: str | None = None
+    visibility: Visibility = "private"
 
 
 class UpdateMemoryRequest(SQLModel):
@@ -224,6 +230,7 @@ class UpdateMemoryRequest(SQLModel):
     content: str | None = None
     category: str | None = None
     subject: str | None = None
+    visibility: Visibility | None = None
 
 
 class MemoryOut(SQLModel):
@@ -232,6 +239,8 @@ class MemoryOut(SQLModel):
     `about` 是按当前请求的人换算过的主体，不是库里的原始枚举。
     """
     id: int
+    visibility: Visibility
+    etag: str
     content: str
     category: str
     created_by: int | None

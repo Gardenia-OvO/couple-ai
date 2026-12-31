@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh_CN</string>
 	<key>CFBundleDisplayName</key>
-	<string>Couple AI</string>
+	<string>InSync</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -39,7 +39,7 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>查询所在市区或推荐附近地点时使用位置，并通过百度地图查询。也可以手动填写城市。</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>连接同一 WiFi 下的 Couple AI 后端（测试期直接连电脑的局域网地址）</string>
+	<string>连接同一 WiFi 下的 InSync 后端（测试期直接连电脑的局域网地址）</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>选择头像时需要从相册读取照片</string>
 	<key>UIApplicationSceneManifest</key>

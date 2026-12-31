@@ -38,9 +38,30 @@ export function needsLocation(text) {
   return /(?:^|[，。！？、\s]|我|我们|这边|这里|找|查|看|在|搜|下|个|家|去|问|推荐|看看|现在|当前位置)(?:附近|周边|周围|这一带)|离我(?:们)?(?:最近|多远|近)/.test(query);
 }
 
-// 必须在进入定位解析器（包括命中缓存）之前获得本轮确认。
-export function allowLocation(text, confirm) {
-  return needsLocation(text) && (!implicitLocation(text) || confirm());
+// Android 撤销授权后插件也可能返回 prompt。只记录曾经授权，不缓存位置或账号。
+export function androidLocation(geo, storage) {
+  const key = "locationWasGranted";
+  function remember(state) {
+    if (level(state)) {
+      try { storage.setItem(key, "1"); } catch { /* 存储不可用，仍按系统授权处理 */ }
+    }
+    return state;
+  }
+  return {
+    async checkPermissions() {
+      const state = await geo.checkPermissions();
+      if (level(state)) return remember(state);
+      let revoked = false;
+      try { revoked = storage.getItem(key) === "1"; } catch { /* 仅使用插件状态 */ }
+      if (revoked || state.location === "prompt-with-rationale") {
+        return { location: "denied", coarseLocation: "denied" };
+      }
+      return state;
+    },
+    async requestPermissions() { return remember(await geo.requestPermissions()); },
+    watchPosition: (...args) => geo.watchPosition(...args),
+    clearWatch: options => geo.clearWatch(options),
+  };
 }
 
 function withTimeout(promise, ms) {
@@ -110,8 +131,8 @@ export async function diagnose(geo) {
     return "未取得位置，请到开阔处再试。"+(e.code||e.message==="timeout" && "定位超时"||"");
   }
 }
-export async function currentCoords(geo,{timeoutMs=10000}={}) {
-  try {return (await locate(geo,timeoutMs,0,Date.now,null,true)).coords;} catch {return null;}
+export async function currentCoords(geo,{timeoutMs=10000, onError}={}) {
+  try {return (await locate(geo,timeoutMs,0,Date.now,null,true)).coords;} catch (error) { onError?.(error); return null; }
 }
 export function createLocationResolver({cacheMs=60000,queryTimeoutMs=10000,now=Date.now}={}) {
   let cache = null;

@@ -37,11 +37,20 @@ export function routeChoices(place) {
   if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return [];
   // 高德的 to 使用逗号分隔，避免店名被解释成额外参数。
   name = String(name || "目的地").replaceAll(",", "，");
-  const amap = new URLSearchParams({ to: [lng, lat, name].join(","), mode: "car", coordinate: "gaode", callnative: "1", src: "CoupleAI" });
-  const qq = new URLSearchParams({ type: "drive", to: name, tocoord: [lat, lng].join(","), referer: "CoupleAI" });
+  const amap = new URLSearchParams({ to: [lng, lat, name].join(","), mode: "car", coordinate: "gaode", callnative: "1", src: "InSync" });
+  const qq = new URLSearchParams({ type: "drive", to: name, tocoord: [lat, lng].join(","), referer: "InSync" });
+  const amapNative = new URLSearchParams({
+    sourceApplication: "InSync", dlat: lat, dlon: lng, dname: name, dev: "0", t: "0",
+  });
+  const baiduNative = new URLSearchParams({
+    origin: "我的位置", destination: [place.lat, place.lng].join(","),
+    coord_type: place.coordType, mode: "driving", src: "andr.ai.couple.app",
+  });
+  const qqNative = new URLSearchParams(qq);
+  qqNative.set("fromcoord", "CurrentLocation");
   return [
-    { label: "高德地图", url: "https://uri.amap.com/navigation?" + amap },
-    { label: "百度地图", url: baidu },
-    { label: "腾讯地图", url: "https://apis.map.qq.com/uri/v1/routeplan?" + qq },
+    { label: "高德地图", url: "https://uri.amap.com/navigation?" + amap, uri: "amapuri://route/plan/?" + amapNative },
+    { label: "百度地图", url: baidu, uri: "baidumap://map/direction?" + baiduNative },
+    { label: "腾讯地图", url: "https://apis.map.qq.com/uri/v1/routeplan?" + qq, uri: "qqmap://map/routeplan?" + qqNative },
   ];
 }

@@ -10,6 +10,7 @@
 fastapi==0.143.3
 uvicorn==0.54.0
 sqlmodel==0.0.48          # 拖 sqlalchemy 2.x + pydantic 2.x
+cryptography==51.0.1      # 旧会话隔离脚本使用 Fernet 加密封存
 pymysql==1.2.4            # MySQL 驱动（部署用；开发走 SQLite 时不会 import 它）
                           # ↑ 原写 2.2.8，PyPI 上没有这个版本（当时最高 1.2.4），
                           #   装环境会直接 No matching distribution 卡住

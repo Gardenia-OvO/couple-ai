@@ -38,10 +38,13 @@ if not config.is_production() and not os.getenv("BAIDU_MAP_AK", "").strip():
 
 
 from app.ai.embedding import warm_up
+from app.api.routes.activities import router as activities_router
 from app.api.routes.auth import router as auth_router
 from app.api.routes.chat import router as chat_router
 from app.api.routes.conversations import router as conversations_router
 from app.api.routes.memories import router as memories_router
+from app.api.routes.reminders import router as reminders_router
+from app.api.routes.schedules import router as schedules_router
 from app.api.routes.spaces import router as spaces_router
 from app.db import get_engine, init_db
 from app.logging_setup import setup_logging
@@ -50,6 +53,7 @@ from app.schema_check import schema_problems
 from app.services.errors import (
     AlreadyInFullSpace,
     ConversationNotFound,
+    MemoryConflict,
     MemoryNotFound,
     ProposalNotFound,
     NotMemoryOwner,
@@ -116,7 +120,7 @@ async def lifespan(app: FastAPI):
 # ① 先创建 app
 setup_logging()      # 必须在第一条业务日志之前，否则 INFO 会被默认级别吞掉
 log.info("百度地图 AK %s", "已加载" if os.getenv("BAIDU_MAP_AK", "").strip() else "未配置")
-app = FastAPI(title="Couple AI", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="InSync", version="0.2.0", lifespan=lifespan)
 
 
 # ② 跨源：前端和 API 不同源时的「准入」
@@ -157,9 +161,14 @@ app.add_middleware(RequestMetrics)
 # ③ 挂路由
 app.include_router(chat_router, prefix="/api")
 app.include_router(auth_router, prefix="/api")
+app.include_router(activities_router, prefix="/api")
 app.include_router(spaces_router, prefix="/api")
 app.include_router(conversations_router, prefix="/api")
-app.include_router(memories_router, prefix="/api")
+# 旧端仍走受同一授权约束的接口。新版端只用 v2，避免旧服务忽略 visibility 后默认共享。
+app.include_router(memories_router, prefix="/api", include_in_schema=False)
+app.include_router(memories_router, prefix="/api/v2")
+app.include_router(reminders_router, prefix="/api")
+app.include_router(schedules_router, prefix="/api")
 
 
 # ④ 注册异常处理
@@ -198,6 +207,11 @@ def _already_in_full_space(request, exc):
     return JSONResponse(
         status_code=409, content={"error": "AlreadyInFullSpace", "detail": str(exc)}
     )
+
+
+@app.exception_handler(MemoryConflict)
+async def memory_conflict(request, exc):
+    return JSONResponse(status_code=412, content={"error": "MemoryConflict", "detail": str(exc)})
 
 
 @app.exception_handler(MemoryNotFound)

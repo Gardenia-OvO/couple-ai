@@ -51,7 +51,11 @@ class SpaceFull(Exception):
     """空间已经有两个人了。情侣空间是二人空间，不接第三个人。"""
 
 class AlreadyInFullSpace(Exception):
-    """用户已经在一个满员的情侣空间里；要先退出，才能加入别的空间。"""
+    """沿用原错误码。只要已有情侣空间，就要先退出才能新建或加入其他空间。"""
+
+
+class MemoryConflict(Exception):
+    """客户端看到的记忆版本已经过期或缺失。"""
 
 
 class MemoryNotFound(Exception):

@@ -18,7 +18,7 @@ from tests.helpers import make_stream
 
 def remember(session, demo, content: str, category: str = "生活"):
     """往 space_a 记一条。插入越晚 = id 越大 = 越「新」。"""
-    memory = Memory(
+    memory = Memory(visibility="shared",
         space_id=demo["space_a"], content=content, category=category, created_by=demo["hong"]
     )
     session.add(memory)

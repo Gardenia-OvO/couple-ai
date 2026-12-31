@@ -48,16 +48,42 @@ export function clearSession() {
   localStorage.removeItem("refreshToken");
 }
 
+function checkSession(version) {
+  if (version !== sessionVersion) {
+    const failure = Error("登录状态已变化");
+    if (!token()) failure.status = 401;
+    throw failure;
+  }
+}
+
+// 仅空间失效触发清理。删别人的记忆等普通权限错误仍留在当前页。
+export const accessEvents = new EventTarget();
+function checkSpaceAccess(code, spaceId) {
+  if (code === "NotSpaceMember" || code === "SpaceNotFound") {
+    accessEvents.dispatchEvent(new CustomEvent("space-lost", { detail: spaceId }));
+  }
+}
+
 /**
  * 用 refresh token 换一对新的。
  *
  * 后端是**轮换**的：换完旧的立刻作废，响应里给一条新的。所以这里必须
  * 用响应覆盖本地存储——漏了这一步，下一次刷新会拿着一条已经死掉的串。
  *
- * 失败（401 / 网络断）就把本地清空：继续留着一条无效的 refresh token，
- * 只会让每个请求都先失败一次再回登录页。
+ * 空间校验与聊天可同时遇到 401。同一会话只轮换一次，网络中断保留本地凭证。
  */
-async function refreshSession() {
+let refreshing;
+function refreshSession() {
+  const version = sessionVersion;
+  if (refreshing?.version === version) return refreshing.task;
+  const task = rotateSession().finally(() => {
+    if (refreshing?.task === task) refreshing = null;
+  });
+  refreshing = { version, task };
+  return task;
+}
+
+async function rotateSession() {
   const raw = refreshToken();
   if (!raw) return false;
 
@@ -68,10 +94,12 @@ async function refreshSession() {
       body: JSON.stringify({ refresh_token: raw }),
     });
     if (raw !== refreshToken()) return false;
-    if (!response.ok) {
+    if (response.status === 401) {
       clearSession();
+      accessEvents.dispatchEvent(new Event("session-lost"));
       return false;
     }
+    if (!response.ok) return false;
     const data = await response.json();
     if (raw !== refreshToken()) return false;
     saveSession(data);
@@ -89,25 +117,33 @@ async function refreshSession() {
  * 刷新走的是独立的 fetch，不经过 request()——否则它自己 401 时又要续，
  * 而它没有「更上一层」的东西可以续了。
  */
-async function request(path, { method = "GET", body, auth = true, retried = false } = {}) {
+async function request(path, { method = "GET", body, auth = true, retried = false, signal, etag, cache } = {}) {
   const version = sessionVersion;
   const headers = { "Content-Type": "application/json" };
+  if (etag) headers["If-Match"] = etag;
   if (auth && token()) headers.Authorization = `Bearer ${token()}`;
 
   const response = await fetch(getApiBase() + path, {
     method,
     headers,
+    signal,
+    cache,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 
-  if (auth && version !== sessionVersion) throw Error("登录状态已变化");
+  if (auth) checkSession(version);
   if (response.status === 401 && auth && !retried && (await refreshSession()) && version === sessionVersion) {
-    return request(path, { method, body, auth, retried: true });
+    return request(path, { method, body, auth, retried: true, signal, etag, cache });
   }
 
   const text = await response.text();
+  if (auth) checkSession(version);
   const data = text ? JSON.parse(text) : null;
   if (!response.ok) {
+    if (path.startsWith("/api/v2/") && response.status === 404 && !data?.error) {
+      throw new Error("当前服务不支持私人记忆，请升级服务后再试。");
+    }
+    checkSpaceAccess(data?.error, Number(path.match(/^\/api\/(?:v2\/)?spaces\/(\d+)/)?.[1]) || null);
     // 把状态码和业务错误码挂到 Error 上：**不要靠匹配报错文字来判断**
     // （后端的 detail 是中文提示，而 error 是英文码，两种都可能出现）
     const failure = new Error(data?.detail || data?.error || `HTTP ${response.status}`);
@@ -118,7 +154,34 @@ async function request(path, { method = "GET", body, auth = true, retried = fals
   return data;
 }
 
+function scheduleRequest(path, body, signal) {
+  return request("/api/schedules/" + path, { method: "POST", body, signal, cache: "no-store" });
+}
+
 export const api = {
+  activities: (id, signal) => request(`/api/spaces/${id}/activities`, { signal, cache: "no-store" }),
+  saveActivity: (id, card, body) => request(`/api/spaces/${id}/activities` + (card ? "/" + card : ""), {
+    method: "POST", body, cache: "no-store",
+  }),
+  scheduleList: (query, signal) => scheduleRequest("occurrences", query, signal),
+  scheduleDraft: change => scheduleRequest("drafts", change),
+  scheduleAssistant: (text, zone, dining = false) => scheduleRequest("assistant", { text, zone, dining }),
+  confirmSchedule: ({ draft_id, change }) => scheduleRequest("confirm", { draft_id, change, confirmed: true }),
+  checkDining: slot => scheduleRequest("dining-check", slot),
+  confirmActivity(spaceId, body) {
+    return request(`/api/spaces/${spaceId}/reminders`, { method: "POST", body });
+  },
+  async reportActivity(spaceId, id, status) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    try {
+      return await request(`/api/spaces/${spaceId}/reminders/${id}`, {
+        method: "PATCH", body: { status }, signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+  },
   /** 注册。用户名已存在时后端回 409「该用户名已被使用」，密码不合规时回 400。
    *
    * `phone` 可选：正式环境里账号和手机号绑定；当前测试阶段允许不填。
@@ -226,7 +289,7 @@ export const api = {
   },
 
   /**
-   * 退出当前空间。最后一个人退出时后端会连空间和它的数据一起删掉。
+   * 退出当前空间后，旧空间与旧邀请码同时失效。
    * 「退出后才能加入别的空间」是后端 409 把关的，这里只是按钮。
    */
   leaveSpace(spaceId) {
@@ -258,48 +321,47 @@ export const api = {
    * 已经显示了 50 条，再要 offset=50 的一页，就是更早的那 50 条。
    */
   messages(conversationId, limit = 50, offset = 0) {
-    const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    const query = new URLSearchParams({ limit: String(limit), offset: String(offset), latest: "true" });
     return request(`/api/conversations/${conversationId}/messages?${query}`);
   },
 
   // ── 长期记忆：看、记、删 ──────────────────────────────────
   //
-  // 记忆是**空间级**的：小红记下的忌口，小明问晚饭时也该用上。
-  // 所以路径里是 space_id，不是 user_id。
+  // space_id 限定关系，服务端再按当前账号过滤。
 
-  memories(spaceId) {
-    return request(`/api/spaces/${spaceId}/memories`);
+  memories(spaceId, signal) {
+    return request(`/api/v2/spaces/${spaceId}/memories`, { signal, cache: "no-store" });
   },
 
-  addMemory(spaceId, content, category = "其他", subject = "self") {
-    return request(`/api/spaces/${spaceId}/memories`, {
+  addMemory(spaceId, content, category = "其他", subject = "self", visibility = "private") {
+    return request(`/api/v2/spaces/${spaceId}/memories`, {
       method: "POST",
-      body: { content, category, subject },
+      body: { content, category, subject, visibility },
     });
   },
 
-  updateMemory(memoryId, changes) {
-    return request(`/api/memories/${memoryId}`, { method: "PATCH", body: changes });
+  updateMemory(memoryId, changes, etag) {
+    return request(`/api/v2/memories/${memoryId}`, { method: "PATCH", etag, body: changes });
   },
 
   proposals(spaceId) {
-    return request(`/api/spaces/${spaceId}/memory-proposals`);
+    return request(`/api/v2/spaces/${spaceId}/memory-proposals`);
   },
 
   acceptProposal(proposalId) {
-    return request(`/api/memory-proposals/${proposalId}/accept`, { method: "POST", body: {} });
+    return request(`/api/v2/memory-proposals/${proposalId}/accept`, { method: "POST", body: {} });
   },
 
   dismissProposal(proposalId) {
-    return request(`/api/memory-proposals/${proposalId}/dismiss`, { method: "POST", body: {} });
+    return request(`/api/v2/memory-proposals/${proposalId}/dismiss`, { method: "POST", body: {} });
   },
 
   /**
    * 删一条。**只有记录者能删**——后端对「同空间但不是你记的」也回 403，
    * 前端这边的按钮只是提前把这条规则显示出来，不是权限本身。
    */
-  deleteMemory(memoryId) {
-    return request(`/api/memories/${memoryId}`, { method: "DELETE" });
+  deleteMemory(memoryId, etag) {
+    return request(`/api/v2/memories/${memoryId}`, { method: "DELETE", etag });
   },
 };
 
@@ -350,13 +412,16 @@ export async function streamChat(spaceId, content, handlers, conversationId = nu
     response = await send();
   }
 
+  checkSession(version);
   if (!response.ok) {
     // 后端在开流之前拒绝的（404 会话不存在 / 403 不是成员）是普通 JSON，
     // 这里要把它解出来给界面看，而不是显示一整段 {"error":...}
     const text = await response.text();
+    checkSession(version);
     let detail = text;
     try {
       const data = JSON.parse(text);
+      checkSpaceAccess(data?.error, spaceId);
       detail = data?.detail || data?.error || text;
     } catch {
       // 不是 JSON 就原样给出去
@@ -377,15 +442,17 @@ export async function streamChat(spaceId, content, handlers, conversationId = nu
   try {
     while (true) {
       const { done, value } = await reader.read();
+      checkSession(version);
       if (done) break;
 
       for (const event of push(decoder.decode(value, { stream: true }))) {
+        checkSession(version);
         if (event.type === "ping") {
           handlers.onPing?.();
           continue;
         }
         if (event.type === "broken") {
-          console.warn("收到一帧解析不了的内容：", event.raw);
+          console.warn("收到无法解析的流式消息");
           continue;
         }
 

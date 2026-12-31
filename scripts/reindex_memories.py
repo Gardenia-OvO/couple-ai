@@ -1,4 +1,4 @@
-"""把 `memories` 表整份重建成向量索引（Chroma）。
+"""仅用当前关系可见的记忆重建向量索引（Chroma）。
 
 什么时候需要它：
 
@@ -19,26 +19,27 @@ from sqlmodel import Session, select
 
 from app import db as db_module
 from app.ai import vector_store
-from app.models import CoupleSpace, Memory
+from app.models import CoupleSpace
+from app.services.memory_access import indexable_memories
 
-load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
-db_module.reset_engine()
-db_module.init_db()
+def reindex(session: Session) -> int:
+    total = 0
+    for space_id in session.exec(select(CoupleSpace.id)).all():
+        rows = session.exec(indexable_memories(space_id)).all()
+        # 归档空间也要执行替换，清空历史残留向量。
+        vector_store.replace_space(space_id, rows)
+        total += len(rows)
+    return total
 
-session = Session(db_module.get_engine())
 
-print(f"后端 {vector_store.COLLECTION_NAME}，索引目录 {vector_store._path()}")
+def main() -> None:
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+    db_module.reset_engine()
+    db_module.init_db()
+    with Session(db_module.get_engine()) as session:
+        print(f"重建完成，共 {reindex(session)} 条可用记忆")
 
-spaces = session.exec(select(CoupleSpace)).all()
-if not spaces:
-    print("（库里没有任何空间，无事可做）")
 
-total = 0
-for space in spaces:
-    rows = session.exec(select(Memory).where(Memory.space_id == space.id)).all()
-    vector_store.replace_space(space.id, rows)
-    total += len(rows)
-    print(f"空间 {space.id} {space.spacename}: {len(rows)} 条")
-
-print(f"完成，共 {total} 条")
+if __name__ == "__main__":
+    main()

@@ -32,7 +32,7 @@ def test_index_repairs_itself_on_first_search(session, demo):
     """
     memory = remember(session, demo, "我不吃香菜，闻到味道就想吐")
 
-    found = retrieve_memories(session, space_id=demo["space_a"], query="晚饭想放香菜吗")
+    found = retrieve_memories(session, viewer_id=demo["hong"], space_id=demo["space_a"], query="晚饭想放香菜吗")
 
     assert memory.id in {row.id for row in found}
     assert vector_store.ids_for_space(demo["space_a"]) == {memory.id}
@@ -41,12 +41,12 @@ def test_index_repairs_itself_on_first_search(session, demo):
 def test_deleted_memory_leaves_the_index(session, demo):
     """删掉之后，索引里不能再留着它 —— 否则会检索到一个不存在的 id。"""
     memory = remember(session, demo, "我不吃香菜，闻到味道就想吐")
-    retrieve_memories(session, space_id=demo["space_a"], query="晚饭吃香菜吗")
+    retrieve_memories(session, viewer_id=demo["hong"], space_id=demo["space_a"], query="晚饭吃香菜吗")
 
     session.delete(memory)
     session.commit()
 
-    found = retrieve_memories(session, space_id=demo["space_a"], query="晚饭吃香菜吗")
+    found = retrieve_memories(session, viewer_id=demo["hong"], space_id=demo["space_a"], query="晚饭吃香菜吗")
 
     assert memory.id not in {row.id for row in found}
     assert memory.id not in vector_store.ids_for_space(demo["space_a"])
@@ -60,7 +60,7 @@ def test_vectors_do_not_cross_spaces(session, demo):
     mine = remember(session, demo, "我不吃香菜，闻到味道就想吐")
     remember(session, demo, "我不吃香菜，闻到味道就想吐", space="space_b")
 
-    found = retrieve_memories(session, space_id=demo["space_a"], query="晚饭想放香菜吗")
+    found = retrieve_memories(session, viewer_id=demo["hong"], space_id=demo["space_a"], query="晚饭想放香菜吗")
 
     assert {row.id for row in found} == {mine.id}
 

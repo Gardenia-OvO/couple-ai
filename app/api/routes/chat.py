@@ -12,14 +12,15 @@
 import json
 import logging
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlmodel import Session
 
 from app.api.deps import current_user_id
-from app.db import get_session
+from app.db import get_chat_session
 from app.schemas import ChatRequest, ChatResponse, ProposalOut
 from app.services.chat_service import prepare_turn, send_message, stream_reply
+from app.services.errors import ConversationNotFound, NotSpaceMember, ProposalNotFound, SpaceNotFound
 
 router = APIRouter(prefix="/spaces", tags=["对话"])
 
@@ -40,20 +41,27 @@ def sse(payload: dict) -> str:
 def chat(
     space_id: int,
     payload: ChatRequest,
-    session: Session = Depends(get_session),
+    session: Session = Depends(get_chat_session),
     user_id: int = Depends(current_user_id),
 ) -> ChatResponse:
     proposals: list = []
-    answer = send_message(
-        session,
-        user_id=user_id,
-        space_id=space_id,
-        content=payload.content,
-        conversation_id=payload.conversation_id,
-        latitude=payload.latitude,
-        longitude=payload.longitude,
-        proposals_out=proposals,
-    )
+    try:
+        answer = send_message(
+            session,
+            user_id=user_id,
+            space_id=space_id,
+            content=payload.content,
+            conversation_id=payload.conversation_id,
+            latitude=payload.latitude,
+            longitude=payload.longitude,
+            proposals_out=proposals,
+        )
+    except (NotSpaceMember, SpaceNotFound, ConversationNotFound, ProposalNotFound):
+        raise
+    except Exception as exc:
+        # 模型错误可能含有原始请求，避免由 ASGI 输出异常正文。
+        log.warning("回答中断（%s）", type(exc).__name__)
+        raise HTTPException(500, "生成中断，请稍后重试") from None
     return ChatResponse(answer=answer, proposals=[ProposalOut.model_validate(item) for item in proposals])
 
 
@@ -61,13 +69,14 @@ def chat(
 def chat_stream(
     space_id: int,
     payload: ChatRequest,
-    session: Session = Depends(get_session),
+    session: Session = Depends(get_chat_session),
     user_id: int = Depends(current_user_id),
 ) -> StreamingResponse:
     # 拒绝点全部在这一行里做完：403 / 404 还能以正常状态码返回。
     # 一旦下面返回了 StreamingResponse，HTTP 就锁定 200 了。
-    conversation, history = prepare_turn(
+    conversation, _ = prepare_turn(
         session,
+        defer_history=True,
         user_id=user_id,
         space_id=space_id,
         content=payload.content,
@@ -81,7 +90,6 @@ def chat_stream(
             for kind, value in stream_reply(
                 conversation=conversation,
                 content=payload.content,
-                history=history,
                 user_id=user_id,
                 latitude=payload.latitude,
                 longitude=payload.longitude,
@@ -100,10 +108,10 @@ def chat_stream(
                     # 心跳：SSE 里以冒号开头的行是注释，任何客户端都会忽略它，
                     # 但它在网络上是一个真实字节，足以让中间层知道连接活着。
                     yield ": ping\n\n"
-        except Exception:
+        except Exception as exc:
             # 生成中断。此时库里没有任何东西（stream_reply 还没走到落库），
             # 但客户端手里已经有半句话了 —— 必须告诉它"作废"。
-            log.warning("流式回答中断，本轮不落库", exc_info=True)
+            log.warning("流式回答中断（%s）", type(exc).__name__)
             yield sse({"error": "生成中断，这条消息没有保存"})
             return
 

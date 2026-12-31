@@ -87,7 +87,7 @@ if (-not (Test-Path $apk)) { throw "没有产出 APK：$apk" }
 
 $version = [regex]::Match((Get-Content "$androidDir\app\build.gradle" -Raw), 'versionName\s+"([\d.]+)"').Groups[1].Value
 if (!$version) { throw "Missing Android versionName" }
-$out = Join-Path $root "CoupleAI-Android-v$version.apk"
+$out = Join-Path $root "InSync-Android-v$version.apk"
 Copy-Item $apk $out -Force
 $size = (Get-Item $out).Length / 1MB
 $sha = (Get-FileHash $out -Algorithm SHA256).Hash

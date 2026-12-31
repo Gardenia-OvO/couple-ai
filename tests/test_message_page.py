@@ -20,7 +20,9 @@ def make_conversation(session, demo, space: str = "space_a", count: int = 5) -> 
 
     # 往这个会话里塞 count 条消息，内容依次是 m0, m1, ..., m{count-1}
     for i in range(count):
-        session.add(Message(conversation_id=conversation.id, role="user", content=f"m{i}"))
+        session.add(Message(
+            conversation_id=conversation.id, user_id=demo[creator], role="user", content=f"m{i}"
+        ))
     session.commit()
 
     return conversation.id

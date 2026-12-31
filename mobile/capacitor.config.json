@@ -1,7 +1,13 @@
 {
   "appId": "com.hzaychik.coupleai",
-  "appName": "Couple AI",
+  "appName": "InSync",
   "webDir": "dist",
+  "loggingBehavior": "none",
+  "plugins": {
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_insync"
+    }
+  },
   "server": {
     "androidScheme": "http",
     "iosScheme": "http"

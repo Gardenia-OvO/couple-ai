@@ -29,7 +29,7 @@ const props = defineProps({
   spaces: { type: Array, default: () => [] },
   members: { type: Array, default: () => [] },
 });
-const emit = defineEmits(["updated", "back", "joined-space", "switch-space", "open-space"]);
+const emit = defineEmits(["location-failed", "updated", "back", "joined-space", "switch-space", "open-space"]);
 
 const form = reactive({
   display_name: "",
@@ -48,9 +48,18 @@ const areaLookupEnabled = import.meta.env.VITE_AREA_LOOKUP !== "false";
 const locating = ref(false);
 const locationHint = ref("");
 let lookupVersion = 0;
+const toast = ref("");
+let toastTimer;
+function showToast(message) {
+  clearTimeout(toastTimer);
+  toast.value = message;
+  toastTimer = setTimeout(() => { toast.value = ""; }, 3600);
+}
 
 function cancelLookup() {
   lookupVersion++;
+  clearTimeout(toastTimer);
+  toast.value = "";
   locating.value = false;
   locationHint.value = "";
 }
@@ -62,10 +71,20 @@ async function fillArea() {
   locating.value = true;
   locationHint.value = "";
   try {
-    const coords = await currentCoords(deviceLocation, { timeoutMs: 30000 });
+    let reason;
+    const coords = await currentCoords(deviceLocation, {
+      timeoutMs: 30000,
+      onError: error => { reason = error; },
+    });
     if (version !== lookupVersion) return;
     if (!coords) {
-      locationHint.value = "未取得位置，请检查权限或手动填写。";
+      emit("location-failed");
+      locationHint.value = "未取得位置，也可以手动填写市区。";
+      if (reason?.code === 1 || reason?.message === "denied" || reason?.code === "OS-PLUG-GLOC-0003") {
+        showToast("未获得定位权限，请在系统设置中允许 InSync 访问位置");
+      } else {
+        showToast("暂时无法定位，请检查系统定位服务或手动填写市区");
+      }
       return;
     }
     const result = await api.previewArea(coords);
@@ -93,8 +112,8 @@ const inviteCode = ref("");
 const joining = ref(false);
 const joinError = ref("");
 
-// 当前空间满员（2/2）时：不能加入别人的空间，邀请码也失去意义。
-const currentFull = computed(() => props.members.length >= 2);
+// 按账号检查所有空间，单人空间也占用名额。
+const hasSpace = computed(() => Boolean(props.space || props.spaces.length));
 const currentCount = computed(() => `${props.members.length}/2`);
 const currentSpaceName = computed(() => props.space?.spacename || "还没有空间");
 
@@ -254,10 +273,10 @@ async function saveProfile() {
 }
 
 function describeJoinError(e) {
-  if (e.code === "InvalidInviteCode") return "邀请码不对，或者已经被换掉了";
+  if (e.code === "InvalidInviteCode") return e.message || "邀请码无效，请对方重新邀请";
   if (e.code === "SpaceFull") return "这个空间已经有两个人了，加不进去";
   if (e.code === "AlreadyInFullSpace") {
-    return "你已经在一个满员空间里。先去「空间资料」退出当前空间，再加入别的";
+    return "一个账号只能属于一个情侣空间。先去「空间资料」退出当前空间，再加入别的";
   }
   return e.message || "加入失败";
 }
@@ -265,8 +284,8 @@ function describeJoinError(e) {
 async function joinWithCode() {
   joinError.value = "";
   if (!inviteCode.value.trim() || joining.value) return;
-  if (currentFull.value) {
-    joinError.value = "当前空间已经有两个人了，先在「空间资料」退出再加入别的";
+  if (hasSpace.value) {
+    joinError.value = "已有情侣空间，先在「空间资料」退出再加入别的";
     return;
   }
   joining.value = true;
@@ -379,7 +398,12 @@ async function changePassword() {
 </script>
 
 <template>
-  <section class="profile-page">
+  <Teleport to="body">
+    <Transition name="toast">
+      <div v-if="toast" role="alert" class="location-toast">{{ toast }}</div>
+    </Transition>
+  </Teleport>
+  <section class="detail-page profile-page">
     <div class="page-head">
       <button class="back" @click="emit('back')">← 返回</button>
       <h2>个人资料</h2>
@@ -554,23 +578,23 @@ async function changePassword() {
           v-model="inviteCode"
           autocomplete="off"
           placeholder="8 位，比如 AB3K9P2M"
-          :disabled="joining || currentFull"
+          :disabled="joining || hasSpace"
           @keyup.enter="joinWithCode"
         />
-        <small v-if="currentFull" class="warn">
-          当前空间已经有两个人。要加入别的空间，必须先去「空间资料」退出当前空间。
+        <small v-if="hasSpace" class="warn">
+          每个账号只能属于一个情侣空间。换空间前，请先退出已有空间。
         </small>
-        <small v-else>一个空间只坐两个人；加入后可以直接在下面切换。</small>
+        <small v-else>一个账号只能属于一个情侣空间。</small>
       </label>
 
       <button
         class="primary"
-        :disabled="joining || currentFull || !inviteCode.trim()"
+        :disabled="joining || hasSpace || !inviteCode.trim()"
         @click="joinWithCode"
       >
         {{ joining ? "加入中…" : "加入空间" }}
       </button>
-      <button v-if="currentFull" class="line" @click="emit('open-space')">
+      <button v-if="hasSpace" class="line" @click="emit('open-space')">
         去空间资料退出当前空间
       </button>
       <p v-if="joinError" class="error">{{ joinError }}</p>
@@ -621,41 +645,18 @@ async function changePassword() {
 </template>
 
 <style scoped>
-.profile-page {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 14px 0 8px;
+.location-toast {
+  position: fixed; z-index: 3000; left: 50%; bottom: calc(15vh + var(--safe-bottom));
+  transform: translateX(-50%); width: max-content; max-width: 86vw;
+  border-radius: 16px; background: #222530f5; color: white; padding: 12px 18px;
+  font-size: 14px; line-height: 1.55; text-align: center; pointer-events: none;
+  box-shadow: 0 6px 24px #15171a26;
 }
-.back {
-  display: inline-flex;
-  align-items: center;
-  width: fit-content;
-  margin-bottom: 10px;
-  padding: 4px 8px 4px 0;
-  border: none;
-  background: none;
-  color: var(--muted);
-  font-size: 13px;
-}
-.page-head h2 { margin: 0 0 6px; font-size: 20px; font-weight: 600; letter-spacing: .02em; }
-.page-head p { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.7; }
+.toast-enter-active, .toast-leave-active { transition: opacity .2s; }
+.toast-enter-from, .toast-leave-to { opacity: 0; }
 .space-line { margin: 0; font-size: 13px; color: var(--muted); }
 .space-line strong { color: var(--ink); font-weight: 600; }
 
-.card {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  padding: 16px 14px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-}
-.section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-.section-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
 .avatar-row { display: flex; align-items: center; gap: 14px; }
 .avatar {
   flex: none;
@@ -680,27 +681,7 @@ label { display: flex; flex-direction: column; gap: 6px; }
 /* 生日那一组不是单个控件，用 div 代替 label（label 里套三个下拉语义不对） */
 .field { display: flex; flex-direction: column; gap: 6px; }
 .birthday-row { display: flex; gap: 10px; }
-select {
-  width: 100%;
-  padding: 10px 2px;
-  border: none;
-  border-bottom: 1px solid var(--line-strong);
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  font-size: 16px;
-}
-select:focus { outline: none; border-bottom-color: var(--accent-a); }
 select:disabled { color: #c3c8d0; border-bottom-style: dashed; }
-.label-line {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--muted);
-  letter-spacing: .04em;
-}
 .badge {
   font-style: normal;
   padding: 1px 6px;
@@ -712,45 +693,6 @@ select:disabled { color: #c3c8d0; border-bottom-style: dashed; }
 .badge.optional { color: var(--muted); border: 1px solid var(--line); }
 .badge.fixed { color: var(--muted); border: 1px solid var(--line); }
 
-input,
-textarea {
-  width: 100%;
-  padding: 10px 2px;
-  border: none;
-  border-bottom: 1px solid var(--line-strong);
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  font-size: 16px;
-  resize: vertical;
-}
-input:focus,
-textarea:focus { outline: none; border-bottom-color: var(--accent-a); }
-input:disabled { color: var(--muted); border-bottom-style: dashed; }
-input::placeholder,
-textarea::placeholder { color: #b8bec7; }
-small { font-size: 11px; color: var(--muted); line-height: 1.6; }
-
-.primary,
-.line {
-  width: 100%;
-  padding: 13px;
-  border-radius: 12px;
-  font-weight: 500;
-  letter-spacing: .04em;
-}
-.primary {
-  border: none;
-  background: var(--gradient);
-  color: #fff;
-}
-.line {
-  border: 1px solid var(--line-strong);
-  background: transparent;
-  color: var(--ink);
-}
-.primary:disabled,
-.line:disabled { opacity: .4; }
 .tiny { width: auto; padding: 6px 12px; border-radius: 999px; font-size: 12px; }
 .ghost {
   border: none;

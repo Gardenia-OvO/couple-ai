@@ -1,0 +1,84 @@
+/* 由 App.vue 提供文字、品牌色与安全区。磨砂层只放在面板，避免改变抽屉的定位。 */
+main.lens-app {
+  --edge: inset 0 1.4px 1px #fffd, inset 1px 0 1.75px #fffa,
+    inset 0 -1px 1px #fff8, inset -1px 0 1px #fffb;
+  --cast: 0 15px 30px -14px #0c44382b, 0 3px 9px -5px #052e2323;
+  --panel: linear-gradient(138deg,#fff7,transparent 46%,#fffaf727), #fffdf589;
+  --gradient: radial-gradient(80% 100% at 22% 2%,#5bac9d69,transparent 86%),
+    linear-gradient(140deg,#196b60,#004c4a 58%,#0a5753);
+  --jade-inner: inset 0 1.5px 1.5px #e9fffda1,inset 0 -1.5px 2px #baffec6e,
+    inset 0 2px 5px #d9fdf63b,0 4px 11px -4px #073d39a3;
+  padding: calc(var(--safe-top) + 16px) clamp(10px,4vw,20px) calc(var(--safe-bottom) + 12px);
+  background: linear-gradient(164deg,#fff7,transparent 34%,#fff1 70%,transparent),
+    url("/lens-wallpaper.svg") center / 100% 100% no-repeat,
+    radial-gradient(ellipse at 94% 30%,#ffdda0,transparent 56%),
+    linear-gradient(145deg,#fffcf4 25%,#f8efda 60%,#87b2a6);
+}
+.lens-app > header { border:0; padding:0 5px 6px; gap:9px }
+/* Android WebView 的磨砂层滚动后可能漏绘相邻文字，给这些区域独立合成层。
+   不提升整个 main 和资料页，保留固定定位弹层的视口坐标。 */
+.lens-app > header, .lens-app .head-left, .lens-app .brand, .lens-app .avatar-btn,
+.lens-app .dashboard, .dashboard .greeting, .dashboard .poster, .dashboard .poster-text,
+.lens-app .memory > h2, .lens-app .assistant-welcome, .lens-app .page-head {
+  transform: translateZ(0);
+}
+.lens-app .head-left { margin-right:auto }
+.lens-app .brand img { width:34px; height:34px; border-radius:11px; box-shadow:0 3px 8px -3px #00333088 }
+.lens-app .brand span { font-size:22px; letter-spacing:-1.1px; font-weight:700 }
+.lens-app > header .menu,.lens-app .avatar-btn {
+  width:42px; height:42px; border-radius:50%; padding:4px; display:grid;
+  place-items:center; border:0; margin:0; background:var(--panel);
+  box-shadow:var(--edge),0 3px 9px -5px #082b2382;
+}
+.lens-app .avatar-btn > * { border-radius:50% }
+.lens-app .detail-page > *, .lens-app .memory > * { flex-shrink:0 }
+.lens-app .detail-page .card, .lens-app .memory :is(.item,.add,.groups),
+.lens-app :is(.auth,.composer,.assistant-welcome button,.lens-nav,.invite,.bubble.assistant) {
+  border:1px solid #fff9; box-shadow:var(--edge),var(--cast); background:var(--panel);
+  -webkit-backdrop-filter:blur(22px) saturate(1.16);
+  backdrop-filter:blur(22px) saturate(1.16);
+  border-radius:22px;
+}
+.lens-app .detail-page .card { padding:16px }
+.lens-app .detail-page .planner { border-radius:28px; padding:16px 12px 7px }
+.lens-app .detail-page .back { font-size:14px; min-height:34px; margin-bottom:4px }
+.lens-app .detail-page :is(.line,.primary) { border-radius:17px; padding:12px }
+.lens-app :is(.primary,.send), .lens-app .detail-page .primary,
+.lens-app .lens-nav [aria-current] {
+  box-shadow:var(--jade-inner); background:var(--gradient); color:#fff9ed; border:0
+}
+.lens-app .detail-page .line { background:#fff4; border:1px solid var(--line-strong) }
+.lens-app .detail-page .danger-btn { color:#a13338; border-color:#b5606185 }
+.lens-app .detail-page .section-head { align-items:center }
+.lens-app :is(input,textarea)::placeholder { color:#677d78 }
+.lens-app .auth { padding:22px }
+.lens-app .sidebar { background:linear-gradient(152deg,#fffaf0f5,#ecfaf4f5); backdrop-filter:blur(20px) }
+.lens-app .composer { border-radius:30px; padding:5px 6px 5px 16px }
+.lens-app .bubble.assistant { padding:14px; border-bottom-left-radius:6px }
+.lens-app .bubble.mine { background:var(--gradient); color:white; padding:12px 16px; border-radius:20px 20px 6px 20px }
+.lens-app .assistant-welcome { text-align:center; margin:auto; padding:25px 0; color:var(--accent-a) }
+.assistant-welcome h2,.lens-app .memory h2 { margin:0; font-size:22px }
+.assistant-welcome h2 { margin-bottom:22px }
+.lens-app .assistant-welcome button { padding:14px 18px; display:flex; gap:12px; align-items:center; width:100%; margin-top:12px; color:var(--ink) }
+.lens-app .memory .list { flex:1 0 auto; overflow:visible }
+.lens-app .memory .item { padding:14px; margin:0 0 12px; overflow-wrap:anywhere }
+.lens-app .memory .groups button { border-radius:18px; font-size:14px }
+main.lens-app nav.lens-nav[aria-label] {
+  flex:none; display:grid; grid-template-columns:repeat(4,1fr); margin-top:6px;
+  padding:6px 8px; border-radius:38px; gap:3px;
+}
+.lens-nav button {
+  border:0; background:none; display:flex; align-items:center; justify-content:center;
+  flex-direction:column; gap:2px; font-size:12px; font-weight:600; color:var(--ink);
+  line-height:1.4; min-height:53px; border-radius:32px
+}
+.lens-app button:disabled { opacity:.55 }
+.lens-app button:active:not(:disabled) { filter:brightness(.94) }
+@media(max-height:610px) {
+  main.lens-app { padding-top:calc(var(--safe-top) + 5px); padding-bottom:calc(var(--safe-bottom) + 5px) }
+  .lens-app .lens-nav { padding:4px }
+  .lens-nav button { min-height:44px }
+}
+@media(max-height:490px) {
+  .lens-app:has(input:focus,textarea:focus) .lens-nav { display:none }
+}

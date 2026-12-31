@@ -82,15 +82,16 @@ def replace_space(space_id: int, rows) -> int:
     return len(rows)
 
 
-def search(space_id: int, query: str, k: int) -> list[int]:
+def search(space_id: int, query: str, k: int, allowed_ids: set[int]) -> list[int]:
     """按相似度取这个空间最近的 k 条 id，最像的在前。"""
     collection = _get_collection()
-    if collection.count() == 0:
+    if not allowed_ids or collection.count() == 0:
         return []
 
     result = collection.query(
         query_embeddings=[embed(query)],
-        n_results=k,
+        ids=[str(mid) for mid in allowed_ids],
+        n_results=min(k, len(allowed_ids)),
         where={"space_id": space_id},
     )
     # query 返回的是「每个查询一串结果」，我们只有一个查询。

@@ -10,7 +10,7 @@
 | 项 | 状态 |
 | :--- | :--- |
 | `mobile/ios` 工程 | ✅ 已生成（Capacitor 8，**SPM**，不需要 CocoaPods） |
-| Bundle ID / 显示名 | `com.hzaychik.coupleai` / Couple AI |
+| Bundle ID / 显示名 | `com.hzaychik.coupleai` / InSync |
 | 明文 HTTP | ✅ `Info.plist` 里 `NSAllowsArbitraryLoads`（等价 Android 的 `usesCleartextTraffic`） |
 | 本地网络权限 | ✅ `NSLocalNetworkUsageDescription` 已写 |
 | 相册 / 相机权限 | ✅ 头像要用（`<input type="file">` 走 WKWebView） |

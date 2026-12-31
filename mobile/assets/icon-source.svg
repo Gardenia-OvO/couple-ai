@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 460 460">
+  <title>InSync · 同行</title>
+  <rect width="460" height="460" fill="#004C4A"/>
+  <defs>
+    <g id="person">
+      <circle cx="182" cy="107" r="37"/>
+      <path d="M 230 174 C 210 193 202 232 190 277 C 178 321 171 367 135 378 C 106 387 77 374 80 343 C 81 330 101 273 114 237 C 129 195 151 163 188 160 C 205 158 220 163 230 170 Q 233 172 230 174 Z"/>
+    </g>
+  </defs>
+  <use xlink:href="#person" fill="#FFC474"/>
+  <use xlink:href="#person" x="125" fill="#FFF2DD"/>
+</svg>

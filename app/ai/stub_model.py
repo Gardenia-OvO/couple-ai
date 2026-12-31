@@ -192,7 +192,7 @@ def reply_to(messages) -> AIMessage:
         # 工具说明里会写「不要说已经记下了」，不能靠这五个字判断是不是重复。
         if "这条已经记下了" in tool_text:
             return AIMessage(content="这件事先前就记过了，我不再重复记。")
-        return AIMessage(content="这个我帮你记下来吧？点一下「记下」，就放进你们的共同记忆。")
+        return AIMessage(content="这个我帮你记下来吧？点一下「记下」，就按卡片上的范围保存。")
 
     text = _last_human(messages)
     if re.fullmatch(r"我(?:们)?(?:现在|目前|当前)?在哪(?:里|儿|个城市|个市|个区|个县|个区县)?[呢呀啊？?。]*", text.strip()):

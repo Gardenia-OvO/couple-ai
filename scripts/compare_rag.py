@@ -64,7 +64,7 @@ GROUPS = {
 }
 
 
-def build_space(session) -> int:
+def build_space(session) -> tuple[int, int]:
     ming = User(username="ming", display_name="小明")
     hong = User(username="hong", display_name="小红")
     session.add_all([ming, hong])
@@ -86,10 +86,10 @@ def build_space(session) -> int:
             Memory(space_id=space.id, content=content, category=category, created_by=hong.id)
         )
     session.commit()
-    return space.id
+    return space.id, hong.id
 
 
-def history_for(group: str, session, *, space_id: int, question: str) -> list:
+def history_for(group: str, session, *, space_id: int, user_id: int, question: str) -> list:
     """各组的 system 消息不同，历史对话相同。问题本身由 ask() 追加。"""
     if group == "A":
         return [SystemMessage(content=system_prompt)]
@@ -97,7 +97,7 @@ def history_for(group: str, session, *, space_id: int, question: str) -> list:
     system = (
         system_prompt
         if group == "B"
-        else build_system_prompt(session, space_id=space_id, query=question)
+        else build_system_prompt(session, user_id=user_id, space_id=space_id, query=question)
     )
     return [SystemMessage(content=system), *SEED_TURNS]
 
@@ -110,7 +110,7 @@ def main() -> None:
     db_module.reset_engine()
     db_module.init_db()
     session = Session(db_module.get_engine())
-    space_id = build_space(session)
+    space_id, user_id = build_space(session)
 
     print(f"三组 × {len(RUN)} 问 = {3 * len(RUN)} 次模型调用\n")
 
@@ -122,7 +122,7 @@ def main() -> None:
         print(f"   关键词（出现即算用上了记忆）：{keywords or '（无，期望回答说明没记下）'}")
 
         for group, label in GROUPS.items():
-            history = history_for(group, session, space_id=space_id, question=question)
+            history = history_for(group, session, user_id=user_id, space_id=space_id, question=question)
             started = time.monotonic()
             answer = ask(question, history, label=group, verbose=False)
             cost = time.monotonic() - started

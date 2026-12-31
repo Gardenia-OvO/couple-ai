@@ -29,8 +29,9 @@ import os
 import sys
 from pathlib import Path
 
-from sqlalchemy import create_engine, func, insert, select, text
-from sqlmodel import Session, SQLModel
+from sqlalchemy import JSON, column, create_engine, func, inspect, select
+from sqlalchemy.engine import URL, make_url
+from sqlmodel import SQLModel
 
 # 允许 `python scripts/sqlite_to_mysql.py` 直接跑：那种跑法 sys.path[0] 是
 # scripts/，`import app` 会找不到。用 `python -m scripts.xxx` 则不需要这行。
@@ -38,19 +39,35 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.models import (  # noqa: E402
     Conversation,
+    ConversationQuarantine,
     CoupleSpace,
+    LegacySpaceProfile,
+    MemoryReplacement,
     Memory,
+    MemoryProposal,
     Message,
+    MessagePlaces,
+    Reminder,
+    PersonalSchedule, ScheduleException, ScheduleDraft, SharedActivity,
     RefreshToken,
+    SpaceLifecycle,
     SpaceMember,
     User,
 )
 
-# 父表在前：复制顺序 = 插入顺序。子表的外键指向的父行必须已经在目标库里。
-COPY_ORDER = [User, CoupleSpace, SpaceMember, Conversation, Message, Memory, RefreshToken]
+from scripts.migrate_message_places import snapshot_column  # noqa: E402
 
-# 清空时反过来：先删子表，再删父表（虽然下面关了外键检查，但顺序仍然讲道理）
-TRUNCATE_ORDER = list(reversed(COPY_ORDER))
+# 复制时先写父表，覆盖时先删子表。旧库可缺少整个快照表或提议表。
+COPY_ORDER = [
+    User, CoupleSpace, SpaceLifecycle, LegacySpaceProfile, SpaceMember, Conversation, ConversationQuarantine,
+    Message, MessagePlaces,
+    Memory, MemoryProposal, MemoryReplacement, Reminder, RefreshToken,
+    PersonalSchedule, ScheduleException, ScheduleDraft, SharedActivity,
+]
+OPTIONAL = {
+    MessagePlaces, MemoryProposal, Reminder, SpaceLifecycle, ConversationQuarantine,
+    LegacySpaceProfile, MemoryReplacement, PersonalSchedule, ScheduleException, ScheduleDraft, SharedActivity,
+}
 
 BATCH = 500
 
@@ -82,73 +99,97 @@ def fail(message: str) -> None:
     raise SystemExit(1)
 
 
+def copy_plan(engine, *, source):
+    """写入前核对两端结构，避免静默遗漏其他版本新增的表或字段。"""
+    inspector = inspect(engine)
+    tables = set(inspector.get_table_names())
+    unknown = tables - {model.__tablename__ for model in COPY_ORDER}
+    if unknown:
+        fail(f"发现当前版本未覆盖的表，请先核对迁移清单：{'、'.join(sorted(unknown))}")
+    snapshot = snapshot_column(inspector)
+    if not source and snapshot == "places":
+        fail("请先用 scripts/migrate_message_places.py 核对目标库旧列")
+    plan = {}
+    for model in COPY_ORDER:
+        table = model.__table__
+        if table.name not in tables:
+            if source and model not in OPTIONAL:
+                fail(f"源库缺表：{table.name}")
+            continue
+        columns = {c["name"] for c in inspector.get_columns(table.name)}
+        query = select(table)
+        if model is MessagePlaces and snapshot == "places":
+            columns.remove("places")
+            columns.add("payload")
+            query = select(table.c.message_id, column("places", JSON).label("payload"))
+        different = columns ^ set(table.columns.keys())
+        if different:
+            fail(f"表结构不匹配：{table.name}，请核对 {'、'.join(sorted(different))}")
+        plan[table] = query
+    return plan
+
+
+def copy_database(source_engine, target_engine, *, truncate=False):
+    plan = copy_plan(source_engine, source=True)
+    copy_plan(target_engine, source=False)
+    SQLModel.metadata.create_all(target_engine)
+    tables = [model.__table__ for model in COPY_ORDER]
+    if target_engine.dialect.name == "mysql":
+        inspector = inspect(target_engine)
+        for table in tables:
+            options = inspector.get_table_options(table.name)
+            if options.get("mysql_engine", "").lower() != "innodb":
+                fail(f"无法确认目标表 {table.name} 支持事务，请先核对 InnoDB 配置")
+    # MySQL TRUNCATE 会隐式提交。改用事务性 DELETE，复制或核对失败时一起回滚。
+    with source_engine.connect() as source, target_engine.begin() as target:
+        non_empty = [t.name for t in tables if target.scalar(select(1).select_from(t).limit(1))]
+        if non_empty and not truncate:
+            fail(f"目标库不是空的（{'、'.join(non_empty)}）。确认要覆盖就加 --truncate")
+        if non_empty:
+            for table in reversed(tables):
+                target.execute(table.delete())
+
+        total = 0
+        for table in tables:
+            expected = 0
+            if table in plan:
+                expected = source.scalar(select(func.count()).select_from(table))
+                for batch in source.execute(plan[table]).mappings().partitions(BATCH):
+                    if table is Memory.__table__ and any(
+                        row["visibility"] not in ("private", "shared") for row in batch
+                    ):
+                        fail("存在未知记忆可见范围，请先核对授权")
+                    if table is MessagePlaces.__table__:
+                        for row in batch:
+                            cards = row["payload"]
+                            if not isinstance(cards, list) or not all(isinstance(c, dict) for c in cards):
+                                fail("地点快照格式不兼容，需要由地点对象组成的 JSON 数组")
+                    target.execute(table.insert(), [dict(row) for row in batch])
+            actual = target.scalar(select(func.count()).select_from(table))
+            if actual != expected:
+                fail(f"{table.name} 行数不符，源 {expected}，目标 {actual}")
+            print(f"  ✓ {table.name:<20} 源 {expected:>4}  目标 {actual:>4}")
+            total += actual
+    return total
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
 
     source_path = Path(args.source)
-    if not source_path.exists():
+    if not source_path.is_file():
         fail(f"源库不存在：{source_path}")
 
     target_url = (args.target or "").strip()
     if not target_url:
         fail("没有目标库：用 --to 指定，或先设置 DATABASE_URL")
-    if target_url.startswith("sqlite"):
-        fail(f"目标是 SQLite（{target_url}）：这个脚本只往 MySQL 搬")
+    if make_url(target_url).get_backend_name() != "mysql":
+        fail("这个脚本只往 MySQL 搬")
 
-    # 目标：先建表（空库时是建全表；已有表则是空操作）
+    source_engine = create_engine(URL.create("sqlite", database=str(source_path)))
     target_engine = create_engine(target_url)
-    SQLModel.metadata.create_all(target_engine)
-
-    with Session(target_engine) as target:
-        counts = {
-            model.__tablename__: target.scalar(select(func.count()).select_from(model))
-            for model in COPY_ORDER
-        }
-        non_empty = {table: n for table, n in counts.items() if n}
-        if non_empty and not args.truncate:
-            listed = "、".join(f"{t}={n}" for t, n in non_empty.items())
-            fail(f"目标库不是空的（{listed}）。确认要覆盖就加 --truncate")
-
-        if non_empty:
-            target.exec(text("SET FOREIGN_KEY_CHECKS=0"))
-            for model in TRUNCATE_ORDER:
-                target.exec(text(f"TRUNCATE TABLE {model.__tablename__}"))
-            target.exec(text("SET FOREIGN_KEY_CHECKS=1"))
-            target.commit()
-            print(f"· 已清空目标库：{'、'.join(non_empty)}")
-
-    source_engine = create_engine(f"sqlite:///{source_path}")
-
-    copied: dict[str, int] = {}
-    with Session(source_engine) as source, Session(target_engine) as target:
-        for model in COPY_ORDER:
-            rows = source.execute(select(model)).scalars().all()
-            if not rows:
-                copied[model.__tablename__] = 0
-                continue
-
-            payloads = [row.model_dump() for row in rows]
-            for start in range(0, len(payloads), BATCH):
-                target.execute(insert(model), payloads[start : start + BATCH])
-            target.commit()
-            copied[model.__tablename__] = len(payloads)
-
-    # 逐表对数：搬完之后各自 count 一次，而不是相信「循环跑完了」
-    with Session(source_engine) as source, Session(target_engine) as target:
-        mismatched = []
-        for model in COPY_ORDER:
-            table = model.__tablename__
-            source_n = source.scalar(select(func.count()).select_from(model))
-            target_n = target.scalar(select(func.count()).select_from(model))
-            mark = "✓" if source_n == target_n else "×"
-            print(f"  {mark} {table:<16} 源 {source_n:>4}  目标 {target_n:>4}")
-            if source_n != target_n:
-                mismatched.append(table)
-
-    if mismatched:
-        fail(f"行数对不上：{'、'.join(mismatched)}")
-
-    print(f"· 搬完 {sum(copied.values())} 行。下一步：重建向量索引")
+    total = copy_database(source_engine, target_engine, truncate=args.truncate)
+    print(f"· 搬完 {total} 行。下一步：重建向量索引")
     print("  .venv/bin/python scripts/reindex_memories.py")
     return 0
 

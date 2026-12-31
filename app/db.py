@@ -82,7 +82,8 @@ def get_engine():
     global _engine
     if _engine is None:
         url = database_url()
-        _engine = create_engine(url, **engine_kwargs(url))
+        # SQL 异常可能携带消息正文或记忆，禁止把绑定参数写到错误日志。
+        _engine = create_engine(url, hide_parameters=True, **engine_kwargs(url))
         enable_sqlite_foreign_keys(_engine)
     return _engine
 
@@ -97,6 +98,18 @@ def init_db() -> None:
         raise RuntimeError("没有任何表被注册 —— 检查 db.py 顶部有没有 import app.models")
 
     SQLModel.metadata.create_all(get_engine())
+
+
+def chat_engine(engine):
+    # 向量排序可能很慢。MySQL 默认可重复读会使排序后的复核仍看见已撤回的授权。
+    if engine.dialect.name == "mysql":
+        return engine.execution_options(isolation_level="READ COMMITTED")
+    return engine
+
+
+def get_chat_session():
+    with Session(chat_engine(get_engine())) as session:
+        yield session
 
 
 def get_session():

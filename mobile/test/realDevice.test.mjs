@@ -1,8 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { needsLocation, implicitLocation, allowLocation } from "../src/location.js";
+import { readFileSync } from "node:fs";
+import { needsLocation, implicitLocation, androidLocation, createLocationResolver } from "../src/location.js";
 import { routeChoices } from "../src/places.js";
 import { parseReminder, scheduleOnce, clearOtherReminders } from "../src/once.js";
+
+test("调试包也关闭原生桥日志，避免记录提醒正文和插件参数", () => {
+  const config = JSON.parse(readFileSync(new URL("../capacitor.config.json", import.meta.url), "utf8"));
+  for (const platform of ["android", "ios"]) {
+    assert.equal(config[platform]?.loggingBehavior ?? config.loggingBehavior, "none");
+  }
+});
 
 test("找店和用餐意图，无需附近二字", () => {
   for (const q of ["帮我推荐一家咖啡厅", "今晚吃什么？", "找个适合约会的餐厅", "我想喝咖啡", "推荐几家餐馆"]) assert.ok(needsLocation(q), q);
@@ -99,13 +107,10 @@ test("并发安排使用不同编号，切换空间只清理旧的一次性提�
   assert.deepEqual(pending, [{id:60000001}]);
 });
 
-test("隐含找店拒绝后不允许读取缓存，明确拒绝不弹确认框", () => {
-  let prompts = 0;
-  const decline = () => { prompts++; return false; };
-  assert.equal(allowLocation("今晚吃什么", decline), false);
-  assert.equal(allowLocation("不使用我的定位，找附近公园", decline), false);
-  assert.equal(allowLocation("附近公园", decline), true);
-  assert.equal(prompts, 1);
+test("找店仅检查设备授权，明确拒绝时不定位", () => {
+  assert.equal(needsLocation("今晚吃什么"), true);
+  assert.equal(needsLocation("不使用我的定位，找附近公园"), false);
+  assert.equal(needsLocation("附近公园"), true);
 });
 
 test("排程成功后才切换空间也必须回滚旧提醒", async () => {
@@ -119,4 +124,41 @@ test("排程成功后才切换空间也必须回滚旧提醒", async () => {
   };
   await assert.rejects(scheduleOnce(plugin, parseReminder("半小时后提醒我休息"), () => active, "old"));
   assert.deepEqual(pending, []);
+});
+
+
+test("仅首次找店申请授权，撤销后不能使用缓存或静默重新申请", async () => {
+  let state = "prompt", requests = 0, stored;
+  const permission = () => ({ location: state, coarseLocation: state });
+  const geo = androidLocation({
+    checkPermissions: permission,
+    requestPermissions() { requests++; state = "granted"; return permission(); },
+    async watchPosition(opts, done) { done({ coords: { latitude: 1, longitude: 2 } }); return "watch"; },
+    async clearWatch() {},
+  }, { getItem: () => stored, setItem: (_, value) => { stored = value; } });
+  const resolver = createLocationResolver();
+  assert.ok(await resolver.read(geo, "今晚吃什么"));
+  assert.ok(await resolver.read(geo, "找咖啡馆"));
+  state = "prompt";
+  assert.equal(await resolver.read(geo, "附近餐厅"), null);
+  state = "granted";
+  assert.ok(await resolver.read(geo, "附近餐厅"));
+  assert.equal(requests, 1);
+});
+
+test("一次性提醒使用独立的高重要性锁屏渠道并允许休眠唤醒", async () => {
+  let channel, notifications = [];
+  const plugin = {
+    checkPermissions: async () => ({ display: "granted" }),
+    createChannel: async c => { channel = c; },
+    listChannels: async () => ({ channels: [channel] }),
+    getPending: async () => ({ notifications }),
+    schedule: async options => { notifications = options.notifications; },
+  };
+  await scheduleOnce(plugin, parseReminder("5分钟后提醒我喝水"), () => true, "test");
+  assert.equal(channel.importance, 4);
+  assert.equal(channel.visibility, 1);
+  assert.equal(notifications[0].channelId, channel.id);
+  assert.ok(notifications[0].schedule.allowWhileIdle);
+  assert.ok(notifications[0].isExactNotification);
 });

@@ -13,10 +13,12 @@ SQLite 不检查长度，所以开发期怎么都看不出来；换 MySQL 之后
 `with_variant` 让同一个字段在两种库上各取各的类型，模型里不出现方言分支。
 """
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from uuid import uuid4
 
-from sqlalchemy import Text, UniqueConstraint
-from sqlalchemy.dialects.mysql import MEDIUMTEXT
+from pydantic import NaiveDatetime
+from sqlalchemy import JSON, Text, UniqueConstraint
+from sqlalchemy.dialects.mysql import LONGTEXT, MEDIUMTEXT
 from sqlmodel import Field, SQLModel
 
 # 回答 / 记忆 / 简介这类正文：MySQL 的 TEXT 够用（64KB）
@@ -86,6 +88,51 @@ class SpaceMember(SQLModel, table=True):
     role: str = Field(default="owner")
     joined_at: datetime = Field(default_factory = utcnow)
 
+
+class SpaceLifecycle(SQLModel, table=True):
+    """新空间一经创建就登记。旧库没有登记的单人空间无法证明邀请码从未共享。"""
+
+    __tablename__ = "space_lifecycle"
+
+    space_id: int = Field(primary_key=True, foreign_key="couple_spaces.id")
+    archived_at: datetime | None = None
+    # 原成员及加入时间只用于保留归属，不参与鉴权。在线权限只查 space_members。
+    archived_members: list[dict] = Field(default_factory=list, sa_type=JSON)
+
+
+class LegacySpaceProfile(SQLModel, table=True):
+    """旧空间重新填写的资料。保留原行，不把旧空间升级成有完整历史的新空间。"""
+
+    __tablename__ = "legacy_space_profiles"
+
+    space_id: int = Field(primary_key=True, foreign_key="couple_spaces.id")
+    roster: str = Field(primary_key=True, max_length=128)
+    spacename: str = "我的空间"
+    anniversary: str = ""
+    description: str = Field(default="", sa_type=CONTENT)
+
+
+class SharedActivity(SQLModel, table=True):
+    """按双方和空间隔离。时间统一存 UTC，改约未生效时保留已确认版本。"""
+
+    __tablename__ = "shared_activities"
+    id: str = Field(default_factory=lambda: uuid4().hex, primary_key=True)
+    space_id: int = Field(foreign_key="couple_spaces.id", index=True)
+    inviter_id: int = Field(foreign_key="users.id")
+    guest_id: int = Field(foreign_key="users.id")
+    inviter_style: str
+    scene: str
+    proposer_id: int = Field(foreign_key="users.id")
+    revision: int = 1
+    proposed_at: datetime
+    place: str
+    confirmed_by: int | None = Field(default=None, foreign_key="users.id")
+    agreed_at: datetime | None = None
+    agreed_place: str = ""
+    status: str = "pending"
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
 class Conversation(SQLModel, table=True):
     """会话表"""
 
@@ -97,6 +144,17 @@ class Conversation(SQLModel, table=True):
     created_by: int | None = Field(default=None, foreign_key="users.id")
     created_at: datetime = Field(default_factory = utcnow)
     updated_at: datetime = Field(default_factory = utcnow)
+
+
+class ConversationQuarantine(SQLModel, table=True):
+    """离线迁移封存的归属异常会话。密钥不随数据库保存。"""
+
+    __tablename__ = "conversation_quarantine"
+
+    conversation_id: int = Field(primary_key=True, foreign_key="conversations.id")
+    reason: str = Field(max_length=16)
+    ciphertext: str = Field(sa_type=Text().with_variant(LONGTEXT(), "mysql"))
+
 
 class Message(SQLModel, table=True):
     """消息表"""
@@ -115,10 +173,30 @@ class Message(SQLModel, table=True):
     total_ms: int | None = Field(default=None)
     created_at: datetime = Field(default_factory = utcnow)
 
+
+class MessagePlaces(SQLModel, table=True):
+    """仅保存地图候选公开字段，旧消息不需要补列或重新定位。"""
+
+    __tablename__ = "message_places"
+
+    message_id: int = Field(primary_key=True, foreign_key="messages.id", ondelete="CASCADE")
+    payload: list[dict] = Field(sa_type=JSON)
+
+
 class Memory(SQLModel, table=True):
-    """情侣共享的长期记忆表"""
+    """created_by 是所有者，space_id 限定原关系。共享仅授权该关系另一成员读取。"""
 
     __tablename__ = "memories"
+
+    # SQLite 可复用数字主键。每次新建都分配独立身份，内容改回原文也不回退版本。
+    instance_id: str = Field(default_factory=lambda: uuid4().hex, max_length=32, unique=True)
+    revision: int = Field(default=1)
+    visibility: str = Field(default="private", max_length=10)
+
+    @property
+    def etag(self) -> str:
+        return f'"{self.instance_id}-{self.revision}"'
+
 
     id: int | None = Field(default=None, primary_key=True)
     space_id: int = Field(foreign_key="couple_spaces.id", index=True)
@@ -155,6 +233,16 @@ class MemoryProposal(SQLModel, table=True):
     memory_id: int | None = Field(default=None, foreign_key="memories.id")
     created_at: datetime = Field(default_factory=utcnow)
 
+
+class MemoryReplacement(SQLModel, table=True):
+    """绑定确认卡片和待替换的原文版本，不保存额外的明文副本。"""
+
+    __tablename__ = "memory_replacements"
+
+    proposal_id: int = Field(primary_key=True, foreign_key="memory_proposals.id")
+    fingerprint: str = Field(max_length=64)
+
+
 class RefreshToken(SQLModel, table=True):
     """长期登录凭证（可撤销）。
 
@@ -173,3 +261,56 @@ class RefreshToken(SQLModel, table=True):
     expires_at: datetime
     created_at: datetime = Field(default_factory=utcnow)
     revoked_at: datetime | None = Field(default=None)
+
+class Reminder(SQLModel, table=True):
+    """活动出门提醒。成员记录绑定创建者和空间，离开时随关系删除。"""
+
+    __tablename__ = "reminders"
+    __table_args__ = (UniqueConstraint("member_id", "request_id", name="uq_member_reminder"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    member_id: int = Field(foreign_key="space_members.id", ondelete="CASCADE", index=True)
+    request_id: str = Field(max_length=36)
+    body: str = Field(max_length=150)
+    # 一次性事件保留用户确认的当地时间和 UTC 偏移，避免数据库丢失时区。
+    trigger_at: str = Field(max_length=40)
+    status: str = Field(default="confirmed", max_length=16)
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class PersonalSchedule(SQLModel, table=True):
+    """随账号保留。按原时区的墙上时间重复，避免夏令时后整体挪一小时。"""
+
+    __tablename__ = "personal_schedules"
+    id: str = Field(default_factory=lambda: uuid4().hex, primary_key=True, max_length=32)
+    owner_id: int = Field(foreign_key="users.id", index=True)
+    revision: int = 1
+    title: str
+    zone: str
+    start: NaiveDatetime
+    end: NaiveDatetime
+    frequency: str = "once"
+    interval: int = 1
+    until: date | None = None
+
+
+class ScheduleException(SQLModel, table=True):
+    """以原始起始日标识本次。改期后仍用原键，归属只取父日程。"""
+
+    __tablename__ = "schedule_exceptions"
+    schedule_id: str = Field(foreign_key="personal_schedules.id", primary_key=True)
+    original: date = Field(primary_key=True)
+    cancelled: bool = False
+    title: str | None = None
+    start: NaiveDatetime | None = None
+    end: NaiveDatetime | None = None
+
+
+class ScheduleDraft(SQLModel, table=True):
+    """短期确认凭据。预览正文只在客户端，确认时核对摘要并原子消费。"""
+
+    __tablename__ = "schedule_drafts"
+    id: str = Field(default_factory=lambda: uuid4().hex, primary_key=True, max_length=32)
+    owner_id: int = Field(foreign_key="users.id", index=True)
+    digest: str
+    expires: datetime = Field(index=True)

@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime
 from langchain_core.messages import (AIMessage, BaseMessage, HumanMessage, SystemMessage)
 from queue import Queue
@@ -5,33 +6,34 @@ from threading import Thread
 
 from sqlmodel import Session, select
 
-from app.db import get_engine
-from app.models import Conversation, Message, SpaceMember, User, utcnow
+from app.db import chat_engine, get_engine
+from app.models import Conversation, Message, MessagePlaces, SpaceMember, User, utcnow
 from app.ai.agent import run_tools, stream_tools
+from app.ai.dining import preferences
 from app.ai.chat import system_prompt
 from app.ai.couple_prompt import disambiguate, render_couple_section
 from app.ai.places import Place, place_section, resolve_place
 from app.ai.tools import local_today
-from app.services.date_plan import plan_guidance, plan_memories, wants_plan
-from app.services.errors import ConversationNotFound
+from app.services.date_plan import dining_scope, plan_guidance, plan_memories, wants_plan
 from app.services.heartbeat import HEARTBEAT_SECONDS, with_heartbeat
 from app.services.memory_service import (
     MEMORY_CONTEXT_LIMIT,
     render_memories_for_prompt,
     retrieve_memories,
-    space_anniversary,
     submit_proposal,
 )
 from app.services.space_service import (
     PLACEHOLDER_TITLES,
+    space_anniversary,
     get_or_create_conversation,
     list_messages,
+    require_conversation_member,
     require_membership,
 )
 
 # 记忆那一节的标题。抽成常量不是为了复用，是为了让测试能断言「这一节到底在不在」
 # 不必去糊一段字符串。
-MEMORY_SECTION_TITLE = "## 这段关系里已经记下的事"
+MEMORY_SECTION_TITLE = "## 当前用户可用的记忆"
 
 # 记忆那一节的**使用规则**。
 #
@@ -161,11 +163,11 @@ def build_system_prompt(
     user_id: int | None = None,
     now: datetime | None = None,
     history_truncated: bool = False,
+    dining_out=None,
 ) -> str:
     """人设 + （知道说话人时）双方资料 + 已记下的事 + （有位置时）这一轮的位置。
 
-    记忆是**关系级**的（存在 space_id 上，不是 user_id 上）：
-    小红记下的忌口，小明问晚饭时也该用上。没有记忆时不留空的记忆标题。
+    只取本人及对方明确授权的记忆。没有记忆时不留空标题。
     知道当前说话人时，双方资料那一节总会在：空的生日、爱好、纪念日直接不写。
 
     `query` 是用户这次问的话：检索要拿它算相似度，而**这句话只能从这里流下去**——
@@ -180,26 +182,33 @@ def build_system_prompt(
     `history_truncated` 由 `build_history` 算好传进来：历史被窗口截过时，
     要明说「更早的没带进来」，否则模型会顺口编一段它其实没看见的过去。
     """
+    if user_id is not None:
+        require_membership(session, user_id=user_id, space_id=space_id)
     today = local_today(now)
-    rows = retrieve_memories(session, space_id=space_id, query=query)
+    rows = retrieve_memories(session, space_id=space_id, viewer_id=user_id, query=query)
     parts = [system_prompt]
     # 没有 user_id 的调用（对照实验脚本）不知道「当前在跟谁说话」，这一节就不加。
     # 聊天接口始终带 user_id。
     if user_id is not None:
         parts.append(_couple_section(session, space_id=space_id, user_id=user_id, today=today))
-    planning = user_id is not None and wants_plan(query)
-    if planning:
+    scope = dining_scope(query) if user_id is not None else None
+    planning = user_id is not None and wants_plan(query, scope=scope)
+    if planning or scope:
         rows = plan_memories(
-            session, space_id=space_id, viewer_id=user_id, rows=rows, limit=MEMORY_CONTEXT_LIMIT
+            session, space_id=space_id, viewer_id=user_id, rows=rows, limit=MEMORY_CONTEXT_LIMIT, scope=scope
         )
+        if scope and dining_out is not None:
+            known = [m.content for m in rows if m.subject == "both" or
+                     (m.subject in ("self", "partner") and m.subject_user_id is not None)]
+            dining_out["dining"] = preferences(query, known, scope)
     if rows:
         lines = render_memories_for_prompt(session, rows, space_id=space_id, viewer_id=user_id)
         parts.append(f"{MEMORY_SECTION_TITLE}\n{lines}\n\n{MEMORY_USAGE_RULES}")
 
     if place is not None and place.usable:
         parts.append(place_section(place))
-    if planning:
-        parts.append(plan_guidance(place))
+    if planning or scope:
+        parts.append(plan_guidance(place, scope=scope, planning=planning))
     if history_truncated:
         parts.append(HISTORY_TRUNCATION_NOTE)
     return "\n\n".join(parts)
@@ -214,6 +223,7 @@ def build_history(
     place: Place | None = None,
     user_id: int | None = None,
     now: datetime | None = None,
+    dining_out=None,
 ) -> list[BaseMessage]:
     """把库里的消息还原成模型要的格式，**只带最近一段**。
 
@@ -224,7 +234,8 @@ def build_history(
     里会多一节「更早的对话」，模型据此知道「不该假装记得」。
     """
     rows, truncated = recent_history(
-        list_messages(session, conversation_id, limit=MAX_HISTORY_MESSAGES + 1)
+        list_messages(session, conversation_id, user_id=user_id, space_id=space_id,
+                      limit=MAX_HISTORY_MESSAGES + 1)
     )
     messages = [
         SystemMessage(
@@ -236,6 +247,7 @@ def build_history(
                 user_id=user_id,
                 now=now,
                 history_truncated=truncated,
+                dining_out=dining_out,
             )
         )
     ]
@@ -248,7 +260,7 @@ def build_history(
 
     return messages
 
-def save_reply(session, *, conversation, user_content: str, answer: str, user_id: int) -> None:
+def save_reply(session, *, conversation, user_content: str, answer: str, user_id: int, places=None) -> None:
     """把这一轮的提问和回答一起写进去。
 
     用户那句记下 `user_id`：两个人共用一个空间，不记就分不清谁说的。
@@ -257,6 +269,10 @@ def save_reply(session, *, conversation, user_content: str, answer: str, user_id
     顺带把占位标题换成第一句话：新建会话时还不知道要聊什么，
     等到真有话说了再起名字，列表里就不会出现一串「新的对话」。
     """
+    # 模型生成期间不持有写锁，提交前再次核对当前权限。
+    conversation = require_conversation_member(
+        session, user_id=user_id, conversation_id=conversation.id, for_write=True
+    )
     session.add(
         Message(
             conversation_id=conversation.id,
@@ -265,7 +281,20 @@ def save_reply(session, *, conversation, user_content: str, answer: str, user_id
             user_id=user_id,
         )
     )
-    session.add(Message(conversation_id=conversation.id, role="assistant", content=answer))
+    reply = Message(conversation_id=conversation.id, role="assistant", content=answer)
+    session.add(reply)
+    if places:
+        # 同一回答可多次检索，按界面规则去重，仅保存公开的目的地字段。
+        cards = {}
+        for item in places:
+            key = (item["name"], item.get("address") or (item.get("lat"), item.get("lng")))
+            cards.setdefault(key, {k: item[k] for k in (
+                "name", "address", "lat", "lng", "coordType", "price", "distance", "verifyIngredients"
+            ) if k in item})
+            if len(cards) == 12:
+                break
+        session.flush()
+        session.add(MessagePlaces(message_id=reply.id, payload=list(cards.values())))
     if conversation.title in PLACEHOLDER_TITLES:
         conversation.title = user_content.strip()[:20] or conversation.title
     conversation.updated_at = utcnow()
@@ -306,8 +335,10 @@ def send_message(
     )
     # 3. 从数据库拼出历史，再把这一句接上去。位置写进 system，也交给工具。
     place = place_for(session, user_id=user_id, latitude=latitude, longitude=longitude)
+    dining_out = {}
     messages = build_history(
-        session, conversation.id, space_id, content, place=place, user_id=user_id, now=now
+        session, conversation.id, space_id, content, place=place, user_id=user_id, now=now,
+        dining_out=dining_out,
     )
     messages.append(HumanMessage(content=content))
     # 4. 跑一轮（可能是 1 次模型调用，也可能是「要工具 → 再问」）
@@ -323,10 +354,12 @@ def send_message(
             sink=box,
         )
 
-    answer, _ = run_tools(messages, model=model, place=place, propose=propose)
+    cards = []
+    place = replace(place, **dining_out)
+    answer, _ = run_tools(messages, model=model, place=place, propose=propose, cards=cards)
     # 5. 落库
     save_reply(
-        session, conversation=conversation, user_content=content, answer=answer, user_id=user_id
+        session, conversation=conversation, user_content=content, answer=answer, user_id=user_id, places=cards
     )
 
     return answer
@@ -361,8 +394,9 @@ def prepare_turn(
     conversation_id: int | None = None,
     latitude=None,
     longitude=None,
+    defer_history=False,
 ) -> tuple[Conversation, list[BaseMessage]]:
-    """流式之前必须同步做完的三件事：授权、定位会话、拼历史。
+    """同步授权并定位会话。HTTP 请求把历史和记忆检索延后到工作线程。
 
     **为什么不能塞进生成器里**：生成器函数被调用时函数体一行都不执行，
     403 / 404 会拖到第一次 next() 才抛——那时 200 已经发出去了，
@@ -376,6 +410,8 @@ def prepare_turn(
         title_seed=content,
         conversation_id=conversation_id,
     )
+    if defer_history:
+        return conversation, []
     place = place_for(session, user_id=user_id, latitude=latitude, longitude=longitude)
     return conversation, build_history(
         session, conversation.id, space_id, content, place=place, user_id=user_id
@@ -387,7 +423,6 @@ def _run_turn(
     engine,
     conversation_id: int,
     content: str,
-    history: list[BaseMessage],
     user_id: int,
     model,
     interval: float,
@@ -402,12 +437,13 @@ def _run_turn(
     是为了测试里「本次测试的临时库」这个事实在启动前就定下来——
     否则慢一点的线程可能拿到下一个测试的 engine。
     """
-    with Session(engine) as session:
-        conversation = session.get(Conversation, conversation_id)
+    with Session(chat_engine(engine)) as session:
         parts: list[str] = []
         try:
-            if conversation is None:
-                raise ConversationNotFound(f"会话 {conversation_id} 不存在")
+            # 请求准备和后台线程启动之间可能已经退出，发给模型前重新鉴权。
+            conversation = require_conversation_member(
+                session, user_id=user_id, conversation_id=conversation_id
+            )
 
             # 位置在这里再算一次：这个线程有自己的 Session，不能用请求线程里那个。
             # 输入和 prepare_turn 相同（同一对经纬度 + 库里的城市），所以提示词里
@@ -425,6 +461,14 @@ def _run_turn(
                     sink=box,
                 )
 
+            cards = []
+            # 准备请求后可能已撤回共享，历史和餐饮筛选必须从本线程的授权快照生成。
+            dining_out = {}
+            history = build_history(
+                session, conversation.id, conversation.space_id, content, place=place,
+                user_id=user_id, dining_out=dining_out,
+            )
+            place = replace(place, dining=dining_out.get("dining"))
             events = stream_tools(
                 [*history, HumanMessage(content=content)],
                 model=model,
@@ -435,6 +479,8 @@ def _run_turn(
             for kind, payload in with_heartbeat(events, interval_seconds=interval):
                 if kind == "delta":
                     parts.append(payload)
+                elif kind == "places":
+                    cards.extend(payload)
                 out.put((kind, payload))
 
             save_reply(
@@ -442,6 +488,7 @@ def _run_turn(
                 conversation=conversation,
                 user_content=content,
                 answer="".join(parts),
+                places=cards,
                 user_id=user_id,
             )
         except Exception as exc:  # noqa: BLE001 —— 交给消费方抛出，路由据此发 error 帧
@@ -456,7 +503,7 @@ def stream_reply(
     *,
     conversation,
     content: str,
-    history: list[BaseMessage],
+    history: list[BaseMessage] | None = None,  # 兼容本地调用，发送时不信任预拼的提示词
     user_id: int,
     model=None,
     heartbeat_seconds: float | None = None,
@@ -495,7 +542,6 @@ def stream_reply(
             "engine": engine,
             "conversation_id": conversation.id,
             "content": content,
-            "history": history,
             "user_id": user_id,
             "model": model,
             "interval": interval,

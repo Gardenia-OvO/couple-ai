@@ -10,14 +10,15 @@ import pytest
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import create_engine
+from cryptography.fernet import Fernet
+from sqlalchemy import create_engine, inspect
 from sqlmodel import select
 
 from app.ai.chat import system_prompt
 from app.ai.couple_prompt import PROFILE_SECTION_TITLE
 from app.ai.stub_model import reply_to
 from app.ai.tools import local_today, next_annual
-from app.models import Conversation, CoupleSpace, Memory, MemoryProposal, Message, User
+from app.models import Conversation, CoupleSpace, Memory, MemoryProposal, Message, SpaceLifecycle, User
 from app.services.chat_service import (
     MEMORY_SECTION_TITLE,
     build_history,
@@ -34,7 +35,7 @@ from app.services.memory_service import (
     list_open_proposals,
     submit_proposal,
 )
-from app.services.space_service import create_conversation, leave_space
+from app.services.space_service import create_conversation, leave_space, list_my_spaces
 from scripts.migrate_conversation_owner import migrate as migrate_owner
 from scripts.migrate_gender import migrate as migrate_gender
 from scripts.migrate_memory_subject import migrate
@@ -69,6 +70,7 @@ def test_next_annual_crosses_year_and_skips_non_leap_feb_29():
 def test_profiles_countdown_and_no_phone(session, demo):
     ming = session.get(User, demo["ming"])
     hong = session.get(User, demo["hong"])
+    session.add(SpaceLifecycle(space_id=demo["space_a"]))
     space = session.get(CoupleSpace, demo["space_a"])
     ming.birthday = "1998-05-20"
     ming.hobbies = "摄影"
@@ -131,6 +133,7 @@ def test_empty_profile_fields_are_omitted(session, demo):
 
 
 def test_beijing_midnight_is_not_yesterday(session, demo):
+    session.add(SpaceLifecycle(space_id=demo["space_a"]))
     space = session.get(CoupleSpace, demo["space_a"])
     space.anniversary = "2026-11-22"
     session.add(space)
@@ -151,6 +154,7 @@ def test_beijing_midnight_is_not_yesterday(session, demo):
 
 
 def test_future_anniversary_is_not_a_negative_span(session, demo):
+    session.add(SpaceLifecycle(space_id=demo["space_a"]))
     space = session.get(CoupleSpace, demo["space_a"])
     space.anniversary = "2027-06-01"
     session.add(space)
@@ -161,6 +165,7 @@ def test_future_anniversary_is_not_a_negative_span(session, demo):
 
 
 def test_invalid_anniversary_is_not_invented(session, demo):
+    session.add(SpaceLifecycle(space_id=demo["space_a"]))
     space = session.get(CoupleSpace, demo["space_a"])
     space.anniversary = "明年春天"
     session.add(space)
@@ -203,7 +208,7 @@ def test_current_turn_is_not_labeled(session, demo):
 
 def test_memory_subject_flips_with_the_speaker(session, demo):
     add_memory(
-        session,
+        session, visibility="shared",
         user_id=demo["ming"],
         space_id=demo["space_a"],
         content="不吃香菜",
@@ -211,7 +216,7 @@ def test_memory_subject_flips_with_the_speaker(session, demo):
         subject="self",
     )
     add_memory(
-        session,
+        session, visibility="shared",
         user_id=demo["ming"],
         space_id=demo["space_a"],
         content="喜欢画画",
@@ -219,7 +224,7 @@ def test_memory_subject_flips_with_the_speaker(session, demo):
         subject="partner",
     )
     add_memory(
-        session,
+        session, visibility="shared",
         user_id=demo["ming"],
         space_id=demo["space_a"],
         content="周末想一起散步",
@@ -227,7 +232,7 @@ def test_memory_subject_flips_with_the_speaker(session, demo):
         subject="both",
     )
     session.add(
-        Memory(
+        Memory(visibility="shared",
             space_id=demo["space_a"],
             content="旧记录没有主体",
             category="其他",
@@ -359,10 +364,10 @@ def test_exact_duplicate_is_not_proposed_again(session, demo):
     box: list = []
     note = submit_proposal(
         session,
-        user_id=demo["hong"],
+        user_id=demo["ming"],
         space_id=demo["space_a"],
         conversation_id=None,
-        args={"content": "我不吃香菜", "subject": "partner", "category": "饮食"},
+        args={"content": "我不吃香菜", "subject": "self", "category": "饮食"},
         sink=box,
     )
     assert box == []
@@ -410,7 +415,8 @@ def test_unrelated_tastes_do_not_collapse(session, demo):
         category="喜好",
         subject="self",
     )
-    kind, _ = find_memory_match(session, space_id=demo["space_a"], content="喜欢狗")
+    kind, _ = find_memory_match(session, space_id=demo["space_a"], content="喜欢狗",
+                                user_id=demo["ming"], subject="self", category="喜好")
     assert kind == "new"
 
 
@@ -525,7 +531,7 @@ def test_migrate_keeps_old_rows_and_is_repeatable(tmp_path):
     assert "memory_proposals" in tables
 
 
-def test_migrate_conversation_owner_uses_the_first_user_message(tmp_path):
+def test_migrate_conversation_owner_requires_one_unambiguous_author(tmp_path):
     path = tmp_path / "old-chats.db"
     conn = sqlite3.connect(path)
     conn.execute(
@@ -549,8 +555,9 @@ def test_migrate_conversation_owner_uses_the_first_user_message(tmp_path):
         )
         """
     )
-    conn.execute("INSERT INTO conversations (id, title, created_by) VALUES (1, '能判断', NULL)")
+    conn.execute("INSERT INTO conversations (id, title, created_by) VALUES (1, '多人', NULL)")
     conn.execute("INSERT INTO conversations (id, title, created_by) VALUES (2, '判断不了', NULL)")
+    conn.execute("INSERT INTO conversations (id, title, created_by) VALUES (3, '单人', NULL)")
     conn.execute(
         "INSERT INTO messages (conversation_id, role, content, user_id) VALUES (1, 'user', '第一句', 7)"
     )
@@ -560,20 +567,29 @@ def test_migrate_conversation_owner_uses_the_first_user_message(tmp_path):
     conn.execute(
         "INSERT INTO messages (conversation_id, role, content, user_id) VALUES (2, 'assistant', '没人', NULL)"
     )
+    conn.execute(
+        "INSERT INTO messages (conversation_id, role, content, user_id) VALUES (3, 'user', '单人发言', 8)"
+    )
     conn.commit()
     conn.close()
 
     engine = create_engine(f"sqlite:///{path}")
-    notes = migrate_owner(engine)
+    preview = migrate_owner(engine)
+    assert not inspect(engine).has_table("conversation_quarantine")
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM conversations WHERE created_by IS NOT NULL").fetchone() == (0,)
+    assert any("冲突 1" in note and "未知 1" in note for note in preview)
+
+    key = Fernet.generate_key()
+    notes = migrate_owner(engine, apply=True, key=key)
     assert any("已补归属 1" in note for note in notes)
-    assert any("仍无法判断 1" in note for note in notes)
-    migrate_owner(engine)
+    again = migrate_owner(engine, apply=True, key=key)
+    assert any("已补归属 0" in note and "已隔离 2" in note for note in again)
 
     conn = sqlite3.connect(path)
     rows = dict(conn.execute("SELECT id, created_by FROM conversations"))
     conn.close()
-    assert rows[1] == 7
-    assert rows[2] is None
+    assert rows == {1: None, 2: None, 3: 8}
 
 
 def test_migrate_gender_adds_an_empty_column_and_is_repeatable(tmp_path):
@@ -607,9 +623,11 @@ def test_last_member_can_leave_when_a_proposal_exists(session, demo):
         sink=box,
     )
     assert leave_space(session, user_id=demo["hong"], space_id=demo["space_a"]) is False
-    assert leave_space(session, user_id=demo["ming"], space_id=demo["space_a"]) is True
-    assert session.get(CoupleSpace, demo["space_a"]) is None
-    assert session.exec(select(MemoryProposal)).all() == []
+    fresh, = list_my_spaces(session, user_id=demo["ming"])
+    assert list_open_proposals(session, user_id=demo["ming"], space_id=fresh.id) == []
+    assert leave_space(session, user_id=demo["ming"], space_id=fresh.id) is True
+    assert session.get(CoupleSpace, demo["space_a"]) is not None
+    assert session.exec(select(MemoryProposal)).one().space_id == demo["space_a"]
 
 
 def test_solo_space_does_not_invent_a_partner(session):

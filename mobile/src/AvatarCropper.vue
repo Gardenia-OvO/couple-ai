@@ -406,7 +406,7 @@ onBeforeUnmount(() => {
 .crop-range {
   flex: 1;
   min-width: 0;
-  accent-color: var(--accent-a, #7c8cf8);
+  accent-color: var(--accent-a, #004c4a);
 }
 
 .crop-actions { display: flex; gap: 10px; }
@@ -424,7 +424,7 @@ onBeforeUnmount(() => {
 }
 .primary {
   border: none;
-  background: var(--gradient, linear-gradient(100deg, #7c8cf8, #f78fb3));
+  background: var(--gradient, linear-gradient(100deg, #004c4a, #11716a));
   color: #fff;
 }
 .primary:disabled { opacity: .45; }
