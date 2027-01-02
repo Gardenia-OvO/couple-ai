@@ -41,7 +41,20 @@ main.lens-app {
 }
 .lens-app .detail-page .card { padding:16px }
 .lens-app .detail-page .planner { border-radius:28px; padding:16px 12px 7px }
-.lens-app .detail-page .back { font-size:14px; min-height:34px; margin-bottom:4px }
+/* 选择同一任务的不同操作方式时共用分段控件。 */
+.lens-app .segments { display:flex; gap:4px; padding:4px; border-radius:21px; background:var(--panel); box-shadow:var(--edge) }
+.lens-app .segments button {
+  flex:1; border:0; border-radius:18px; background:transparent; color:var(--muted);
+  padding:9px 4px; font-size:14px; font-weight:500; min-height:41px;
+  display:flex; justify-content:center; align-items:center; gap:5px
+}
+.lens-app .segments button[aria-pressed=true] { background:var(--gradient); box-shadow:var(--jade-inner); color:white }
+.lens-app .secondary { background:none; color:var(--accent-a); border:1px solid var(--line-strong); padding:12px; border-radius:16px }
+.lens-app .auth .primary { border-radius:16px }
+.lens-app .detail-page label { min-width:0; gap:4px }
+.lens-app :is(.card,.auth) > .error { margin:0; color:#923526 }
+.lens-app :is(button,a,summary):focus-visible { outline:2px solid var(--accent-b); outline-offset:2px }
+.lens-app svg { flex-shrink:0 }
 .lens-app .detail-page :is(.line,.primary) { border-radius:17px; padding:12px }
 .lens-app :is(.primary,.send), .lens-app .detail-page .primary,
 .lens-app .lens-nav [aria-current] {
@@ -62,7 +75,7 @@ main.lens-app {
 .lens-app .assistant-welcome button { padding:14px 18px; display:flex; gap:12px; align-items:center; width:100%; margin-top:12px; color:var(--ink) }
 .lens-app .memory .list { flex:1 0 auto; overflow:visible }
 .lens-app .memory .item { padding:14px; margin:0 0 12px; overflow-wrap:anywhere }
-.lens-app .memory .groups button { border-radius:18px; font-size:14px }
+
 main.lens-app nav.lens-nav[aria-label] {
   flex:none; display:grid; grid-template-columns:repeat(4,1fr); margin-top:6px;
   padding:6px 8px; border-radius:38px; gap:3px;

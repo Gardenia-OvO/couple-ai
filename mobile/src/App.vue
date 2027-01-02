@@ -48,6 +48,7 @@ import DashboardView from "./DashboardView.vue";
 import LensIcon from "./LensIcon.vue";
 import ScheduleView from "./ScheduleView.vue";
 import { deviceZone, scheduleIntent, timedDinner } from "./schedules.js";
+import JoinSpace from "./JoinSpace.vue";
 import ProfileView from "./ProfileView.vue";
 import SpaceProfileView from "./SpaceProfileView.vue";
 
@@ -62,7 +63,7 @@ const mode = ref("login");
 
 // 密码规则：英文字符 / 大写字母 / 小写字母 / 数字，四类里至少占三类。
 // 登录时不管——老账号的密码可能是按旧规则来的，拦下来会让人登不进去。
-const PASSWORD_RULE = "密码至少需要包含英文字符、大写英文字母、小写英文字母、数字中的三项";
+const PASSWORD_RULE = "大写字母、小写字母、数字至少选两类。";
 const PASSWORD_GROUPS = [/[A-Za-z]/, /[A-Z]/, /[a-z]/, /[0-9]/];
 
 function passwordIsWeak(value) {
@@ -84,7 +85,7 @@ const spaces = ref([]);              // 我加入的所有空间；加入/切换
 const spaceName = ref("");
 const copied = ref(false);
 
-// 单页应用里的四个页面：聊天、记忆、个人资料、空间资料。
+// 主导航保留四个页面，日程与资料沿用二级返回。
 // 无空间时助理页提供建空间入口，进入空间后默认打开今日。
 const page = ref("chat");
 const sections = [
@@ -126,7 +127,7 @@ const spaceFull = computed(() => members.value.length >= MAX_SPACE_MEMBERS);
 const memberCountLabel = computed(() => `${members.value.length}/${MAX_SPACE_MEMBERS}`);
 
 // 打包成 App 后页面在 http://localhost，必须告诉它后端在哪
-const isPackaged = typeof window !== "undefined" && !!window.Capacitor;
+const isPackaged = Capacitor.isNativePlatform();
 const serverLabel=ref(getApiBase() || "点击设置后端地址");
 const checking=ref(false), checkedText=ref("");
 async function testDevice(){
@@ -186,7 +187,7 @@ async function submitAuth() {
 
     if (!await refreshSpaces()) return;
     await refreshMe();
-    // 注册/登录后只负责进当前空间；「加入别人的空间」在个人资料页里做。
+    // 无空间时进入创建或加入页面。
     await enterSpace(spaces.value[0] ?? null);
   } catch (e) {
     error.value = describeAuthError(e);
@@ -391,7 +392,7 @@ async function enterSpace(next) {
 }
 
 /**
- * 「＋ 新对话」/ 每次进入应用：开一个**还没落库**的空会话。
+ * 「新对话」/ 每次进入应用：开一个**还没落库**的空会话。
  *
  * 不立刻 POST 建会话的理由：用户只是打开 App 看了一眼、没说话，
  * 历史列表里不该多出一条空记录。等第一句话发出去时再建（ensureConversation）。
@@ -548,6 +549,17 @@ const cancelling = ref(false);
 const receiptStatus = ref("");
 
 const scheduleEntry = ref(null);
+const plannerDay = ref("");
+const dinner = ref(null);
+function prepareDinner({ start, minutes }) {
+  if (!spaceFull.value || page.value !== "schedule") return;
+  dinner.value = { start, minutes };
+  openPage("together");
+}
+function backFromSchedule(day) {
+  if (returnPage.value === "today") plannerDay.value = day;
+  goBack();
+}
 function showSchedule(mode = "list", text = "") {
   openDay({ mode, text });
 }
@@ -695,7 +707,7 @@ async function send() {
     api.scheduleAssistant(question, deviceZone(), true).then(result => {
       if (!active()) return;
       bubble.dining = result.question ? "补充约饭时间"
-        : result.conflicts.length ? "与日程冲突" : "时段空闲";
+        : result.conflicts.length ? "与我的日程冲突" : "我的日程无冲突";
     }).catch(() => {
       if (active()) bubble.dining = "重新检查约饭时段";
     });
@@ -820,7 +832,8 @@ function clearScreen() {
   resolveLocation.clear();
   if (!dateKey.value) { syncDates(); reconcileOnce(""); }
   password.value = "";
-  scheduleEntry.value = null;
+  scheduleEntry.value = dinner.value = null;
+  plannerDay.value = "";
   token.value = "";
   spaceName.value = "";
   input.value = "";
@@ -908,6 +921,8 @@ function reconcileOnce(key) {
 }
 watch(dateKey, key => {
   contextVersion++;
+  plannerDay.value = "";
+  dinner.value = null;
   copied.value = false;
   dismissed.value = {};
   loadingOlder.value = false;
@@ -1030,6 +1045,7 @@ onUnmounted(() => {
 watch(page, (next) => {
   if (next !== "memory") memoryPause.value = "";
   if (next !== "schedule") scheduleEntry.value = null;
+  if (next !== "together") dinner.value = null;
   if (next === "chat") scrollToBottom();
   if (next === "space") refreshPending();
 });
@@ -1069,7 +1085,7 @@ onMounted(async () => {
 
     <template v-if="token">
       <!-- 侧边栏：新对话 + 历史会话 + 页面导航。会话历史只在这里，不再放顶部下拉框 -->
-      <aside class="sidebar" :class="{ open: sidebarOpen }" :aria-hidden="!sidebarOpen">
+      <aside class="sidebar" :inert="!sidebarOpen" :class="{ open: sidebarOpen }" :aria-hidden="!sidebarOpen">
         <div class="side-head">
           <!-- 这一块只是「当前是谁」，不是入口；个人资料从头像/导航进 -->
           <div class="side-user">
@@ -1080,15 +1096,15 @@ onMounted(async () => {
               <small>@{{ me?.username }}</small>
             </span>
           </div>
-          <button class="side-close" aria-label="关闭侧边栏" @click="sidebarOpen = false">×</button>
+          <button class="side-close" aria-label="关闭侧边栏" @click="sidebarOpen = false"><LensIcon name="close"/></button>
         </div>
 
-        <button class="side-new" :disabled="!space || busy" @click="beginNewConversation">
-          ＋ 新对话
+        <button v-if="space" class="side-new" :disabled="busy" @click="beginNewConversation">
+          <LensIcon name="plus" :size="18"/>新对话
         </button>
 
         <div class="side-block">
-          <p class="side-label">历史会话</p>
+          <p v-if="conversations.length" class="side-label">最近对话</p>
           <div class="side-convs">
             <button
               v-for="one in conversations"
@@ -1101,20 +1117,14 @@ onMounted(async () => {
               <span class="conv-title">{{ one.title }}</span>
               <span class="conv-date">{{ shortDate(one.updated_at) }}</span>
             </button>
-            <p v-if="!conversations.length" class="side-empty">还没有历史会话</p>
+            <p v-if="space && !conversations.length" class="side-empty">还没有历史会话</p>
           </div>
         </div>
 
-        <nav class="side-nav">
-          <button :class="{ on: page === 'chat' }" @click="openPage('chat')">聊天</button>
-          <button :class="{ on: page === 'memory' }" :disabled="!space" @click="openPage('memory')">
-            记忆
-          </button>
-          <button :class="{ on: page === 'schedule' }" :disabled="!me" @click="showSchedule()">私人日程</button>
-          <button :class="{ on: page === 'profile' }" @click="openPage('profile')">个人资料</button>
-          <button :class="{ on: page === 'space' }" :disabled="!space" @click="openPage('space')">
-            空间资料
-          </button>
+        <nav class="side-nav" aria-label="快捷入口">
+          <button :class="{ on: page === 'schedule' }" :disabled="!me" @click="showSchedule()"><LensIcon name="today"/>私人日程</button>
+          <button :class="{ on: page === 'profile' }" @click="openPage('profile')"><LensIcon name="lock"/>个人资料</button>
+          <button v-if="space" :class="{ on: page === 'space' }" @click="openPage('space')"><LensIcon name="us"/>空间资料</button>
         </nav>
 
         <div class="side-foot">
@@ -1127,47 +1137,35 @@ onMounted(async () => {
     <!-- ① 登录 / 注册：两个标签页，各一个按钮 -->
     <section v-if="!token" class="centered">
       <div class="auth">
-        <div class="gps">
-          <button type="button" :disabled="checking" @click="testDevice">{{ checking ? "正在定位…" : "测试手机定位" }}</button>
-          <p role="status">{{checkedText || "无需登录，仅在本机测试，不上传坐标。"}}</p>
+        <div class="segments">
+          <button :aria-pressed="mode === 'login'" @click="switchMode('login')">登录</button>
+          <button :aria-pressed="mode === 'register'" @click="switchMode('register')">注册</button>
         </div>
-        <div class="tabs">
-          <button :class="{ on: mode === 'login' }" @click="switchMode('login')">登录</button>
-          <button :class="{ on: mode === 'register' }" @click="switchMode('register')">注册</button>
-        </div>
-
         <label>
-          <span>用户名 <em class="req">必填</em></span>
-          <input v-model="username" autocomplete="username" />
+          <span>用户名</span>
+          <input v-model="username" autocomplete="username" required
+            :placeholder="mode === 'register' ? '2–20 个字符' : '输入用户名'" />
         </label>
         <label>
-          <span>密码 <em class="req">必填</em></span>
-          <input v-model="password" type="password" autocomplete="current-password" />
+          <span>密码</span>
+          <input v-model="password" type="password" required @input="error = ''" :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
+            :placeholder="mode === 'register' ? '设置密码' : '输入密码'" @keyup.enter="!busy && username && password && submitAuth()" />
+          <small v-if="mode === 'register'" :class="{ error: error === PASSWORD_RULE }" :role="error === PASSWORD_RULE ? 'alert' : undefined">{{ PASSWORD_RULE }}</small>
         </label>
         <label v-if="mode === 'register'">
-          <span>手机号 <em class="opt">可选 · 正式环境与用户名绑定</em></span>
-          <input
-            v-model="registerPhone"
-            inputmode="tel"
-            autocomplete="tel"
-            placeholder="测试期可以不填"
-          />
+          <span>绑定手机号（测试期选填）</span>
+          <input v-model="registerPhone" inputmode="tel" autocomplete="tel" placeholder="11 位手机号" />
         </label>
-        <button class="primary" :disabled="busy || !username || !password" @click="submitAuth">
+        <p v-if="error && (mode !== 'register' || error !== PASSWORD_RULE)" class="error" role="alert">{{ error }}</p>
+        <button class="primary" :disabled="busy || !username.trim() || !password" @click="submitAuth">
           {{ busy ? "请稍候…" : mode === "login" ? "登录" : "注册并登录" }}
         </button>
-
-        <p v-if="error" class="error">{{ error }}</p>
-        <p class="hint">
-          {{
-            mode === "login"
-              ? "还没有账号？点上面的「注册」。"
-              : "注册后会自动登录，可以创建空间或加入对方的空间。"
-          }}
-        </p>
-        <button v-if="isPackaged" class="ghost small" @click="editServer">
-          服务器：{{ serverLabel }}
-        </button>
+        <details class="gps">
+          <summary>{{ isPackaged ? "定位与服务器设置" : "定位测试" }}</summary>
+          <p role="status">{{ checkedText || "仅在本机测试，不上传坐标。" }}</p>
+          <button type="button" :disabled="checking" @click="testDevice">{{ checking ? "正在定位…" : "测试手机定位" }}</button>
+          <button v-if="isPackaged" @click="editServer">服务器 · {{ serverLabel }}</button>
+        </details>
       </div>
     </section>
 
@@ -1186,28 +1184,30 @@ onMounted(async () => {
       @open-space="openPage('space')"
     />
 
-    <ScheduleView v-else-if="page === 'schedule' && me" :key="me.id" :entry="scheduleEntry" @back="goBack" />
+    <ScheduleView v-else-if="page === 'schedule' && me" :key="me.id" :entry="scheduleEntry"
+      :paired="spaceFull" @invite="prepareDinner" @back="backFromSchedule" />
 
     <DashboardView v-else-if="me && (page === 'today' || page === 'together')" :key="dateKey || me.id"
-      :me="me" :members="members" :space="space" :page="page" :clock="clock" :copied="copied"
+      :me="me" :members="members" :space="space" :page="page" :clock="clock" :copied="copied" :initial-day="plannerDay" :dinner="dinner"
       @navigate="openPage" @schedule="openDay" @copy="copyInvite" />
 
     <!-- ③ 还没有空间 -->
     <section v-else-if="!space" class="centered">
-      <div class="auth">
+      <JoinSpace v-if="page === 'join'" class="auth pairing" :has-space="!!spaces.length" @joined-space="onJoinedSpace" v-slot="{ joining }">
+        <p v-if="error" class="error" role="alert">{{ error }}</p>
+        <button type="button" class="ghost" :disabled="joining" @click="goBack">返回</button>
+      </JoinSpace>
+      <div v-else class="auth pairing">
+        <h2><LensIcon name="us" :size="26"/>创建双人空间</h2>
         <label>
           <span>空间名称</span>
-          <input v-model="spaceName" placeholder="比如：小明 &amp; 小红" />
+          <input v-model="spaceName" placeholder="我们的空间" />
         </label>
-        <button class="primary line create-space" :disabled="busy" @click="createSpace">创建空间</button>
-
-        <div class="divider"><span>或者</span></div>
-
-        <button class="primary line" :disabled="busy" @click="openPage('profile')">
-          用邀请码加入空间
-        </button>
-
-        <p v-if="error" class="error">{{ error }}</p>
+        <button class="primary create-space" :disabled="busy" @click="createSpace">创建空间</button>
+        <button class="secondary" :disabled="busy" @click="openPage('join')">用邀请码加入空间</button>
+        <small>每个账号只能加入一个空间。</small>
+        <button class="ghost" @click="showSchedule()">查看私人日程</button>
+        <p v-if="error" role="alert" class="error">{{ error }}</p>
       </div>
     </section>
 
@@ -1240,8 +1240,9 @@ onMounted(async () => {
 
         <div v-if="!messages.length" class="assistant-welcome">
           <LensIcon name="spark" :size="36"/>
-          <h2>今天想聊点什么？</h2>
-          <button @click="showSchedule()"><LensIcon name="today"/>查看私人日程</button>
+          <h2>想让我帮你做什么？</h2>
+          <button @click="openDay({ mode:'draft', assistant:true })"><LensIcon name="spark"/>安排日程</button>
+          <button @click="showSchedule()"><LensIcon name="today"/>查看日程</button>
           <button v-if="spaceFull" @click="openPage('together')"><LensIcon name="us"/>安排双人活动</button>
         </div>
 
@@ -1264,7 +1265,7 @@ onMounted(async () => {
           <PlaceCards v-if="message.places?.length" :places="message.places"
                       :can-remind="nativeDates && !busy" @depart="planDeparture" @check-dining="showSchedule('dining')" />
           <button v-if="message.dining" class="dining-check" @click="showSchedule('dining', messages[index - 1]?.content)">
-            {{ message.dining }}
+            <LensIcon name="lock" :size="15"/> {{ message.dining }}
           </button>
           <span v-if="message.streaming" class="caret">|</span>
         </div>
@@ -1272,9 +1273,9 @@ onMounted(async () => {
 
       <div v-if="pendingProposals.length" class="proposals">
         <article v-for="item in pendingProposals" :key="item.id" class="proposal">
-          <p class="proposal-title">{{ item.supersedes_id ? "要更新这条记忆吗？" : "要保存为私人记忆吗？" }}</p>
-          <p class="proposal-meta">{{ item.about }} · {{ item.category }}</p>
+          <p class="proposal-title">{{ item.supersedes_id ? "要更新这条记忆吗？" : "保存这条记忆？" }}</p>
           <p class="proposal-content">{{ item.content }}</p>
+          <p class="proposal-meta">{{ item.about }} · {{ item.category }}{{ item.visibility === 'private' ? " · 仅我和我的助理" : "" }}</p>
           <p v-if="item.visibility !== 'private'" class="hint">{{ item.visibility === "shared" ? "双方和各自的助理可见" : "无法核实可见范围，请更新服务。" }}</p>
           <p v-if="item.note" class="hint">{{ item.note }}</p>
           <div class="proposal-actions">
@@ -1300,7 +1301,7 @@ onMounted(async () => {
           <strong v-if="draft.destination" class="destination">{{ draft.destination }}</strong>
           <label>提醒时间 · {{ timeZoneLabel(draft.time) }}<input type="datetime-local" required v-model="draft.time" :disabled="savingOnce" /></label>
           <label>提醒内容<input required v-model="draft.body" maxlength="150" :disabled="savingOnce" /></label>
-          <small><template v-if="draft.destination">提醒内容、时间和状态将保存到服务器。</template>退出账号或切换空间会取消本机提醒。</small>
+          <small><template v-if="draft.destination">内容、时间和状态会保存到服务器。</template>退出账号或切换空间会取消本机提醒。</small>
           <p v-if="onceError" role="alert">{{ onceError }}</p>
           <div class="once-actions"><button type="button" :disabled="savingOnce" @click="onceDialog.close()">取消</button>
           <button class="primary" :disabled="savingOnce">{{ savingOnce ? "创建中…" : "确认创建" }}</button></div>
@@ -1308,7 +1309,7 @@ onMounted(async () => {
       </dialog>
       <div class="composer">
         <button v-if="nativeDates" class="older" :disabled="busy" @click="editReminder()">提醒</button>
-        <input v-model="input" placeholder="说点什么…" :disabled="busy" @keyup.enter="send" />
+        <input v-model="input" placeholder="问问助理…" :disabled="busy" @keyup.enter="send" />
         <button class="send" :disabled="busy || !input.trim()" @click="send">
           {{ busy ? "…" : "发送" }}
         </button>
@@ -1331,9 +1332,9 @@ onMounted(async () => {
       @back="goBack"
     >
       <div v-if="nativeDates" class="card pending-once">
-        <strong>我的待提醒 · 本机</strong>
+        <strong>本机提醒 · 仅自己可见</strong>
         <p v-if="pendingError" role="alert">{{ pendingError }} <button @click="refreshPending">刷新</button></p>
-        <p v-else-if="!pendingAlerts.length">暂无一次性提醒。可以从聊天里的地点卡片设置出发提醒。</p>
+        <p v-else-if="!pendingAlerts.length">暂无待提醒事项</p>
         <div v-for="item in pendingAlerts" :key="item.id" class="pending-row">
           <div>{{ item.body }}<small>{{ Number.isFinite(item.at) ? new Date(item.at).toLocaleString() : '已安排' }}</small></div>
           <button type="button" :disabled="cancelling" @click="cancelPending(item)">取消提醒</button>
@@ -1342,14 +1343,14 @@ onMounted(async () => {
       </div>
       <div v-if="nativeDates" class="card date-settings">
         <strong>本机重要日期通知</strong>
-        <p>仅当前账号和空间生效。生日、纪念日前一天和当天北京时间 9 点提醒，同一天合并为一条。每次打开应用会更新未来一年的安排。</p>
+        <p>仅当前账号和空间。生日、纪念日前一天及当天北京时间 9 点提醒，同日合并。打开应用时续排一年。</p>
         <button type="button" :disabled="requesting" :aria-pressed="alertsOn" @click="toggleDates">
           {{ alertsOn ? '关闭系统提醒' : '开启系统提醒' }}
         </button>
         <small role="status">{{ alertStatus }}</small>
       </div>
     </SpaceProfileView>
-    <nav v-if="token && me && topLevel" class="lens-nav" aria-label="主导航">
+    <nav v-if="token && me && space && topLevel" class="lens-nav" aria-label="主导航">
       <button v-for="[key, icon, label] in sections" :key="key"
         :aria-current="page === key ? 'page' : undefined" @click="openPage(key)">
         <LensIcon :name="icon" :size="22"/>{{ label }}
@@ -1574,43 +1575,19 @@ header {
   overflow-y: auto;
 }
 .auth { transform: translateZ(0); width:100%;display:flex;flex-direction:column;gap:14px;margin:auto 0; }
-.gps {padding:14px 16px;background:#f0f5f4;border-radius:16px;}
-.gps button {background:transparent;border:0;color:#14645d;font-weight:600;font-size:16px;padding:6px 0;}
-.gps p {font-size:13px;line-height:1.5;margin:3px 0;color:#425950;}
-
-.tabs { display: flex; gap: 22px; border-bottom: 1px solid var(--line); }
-.tabs button {
-  flex: none;
-  background: none;
-  border: none;
-  padding: 0 0 10px;
-  font-size: 16px;
-  color: var(--muted);
-  position: relative;
-}
-.tabs button.on { color: var(--ink); }
-.tabs button.on::after {
-  content: "";
-  position: absolute;
-  left: 0; right: 0; bottom: -1px;
-  height: 2px;
-  background: var(--gradient);
-  border-radius: 2px;
-}
-
+.auth h2 { font-size:21px; margin:0; display:flex; gap:9px; align-items:center }
+.auth small,.gps { font-size:12px; color:var(--muted); overflow-wrap:anywhere }
+.gps,.pairing small { text-align:center }
+.gps summary { cursor:pointer; padding:5px; font-size:13px }
+.gps p { margin:6px 0 }
+.gps button { color:var(--accent-a); border:0; padding:8px; background:transparent; font-size:14px }
+.side-new,.side-nav button { display:flex; align-items:center; gap:10px; font-size:15px; min-height:43px }
+.side-nav button.on,.conv-item.on { background:#cae7dd91 }
+.side-label,.conv-date { font-size:12px; letter-spacing:normal }
+.conv-title { font-size:14px }
+.conv-item { min-height:42px }
 label { display: flex; flex-direction: column; gap: 7px; }
 label span { font-size: 12px; color: var(--muted); letter-spacing: .04em; }
-label .req,
-label .opt {
-  font-style: normal;
-  margin-left: 5px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-size: 10px;
-  letter-spacing: .02em;
-}
-label .req { color: #c04a5c; border: 1px solid #f0c3ca; background: #fdf3f5; }
-label .opt { color: var(--muted); border: 1px solid var(--line); }
 input {
   width: 100%;
   padding: 13px 2px;
@@ -1649,22 +1626,6 @@ button:disabled { opacity: .4; }
   font-size: 13px;
   padding: 4px;
 }
-.ghost.small { font-size: 12px; text-align: left; word-break: break-all; }
-
-.divider {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.divider::before, .divider::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: var(--line);
-}
-
 .date-notice { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: rgba(208, 118, 110, .12); border-radius: 14px; font-size: 14px; }
 .date-notice span { flex: 1; overflow-wrap: anywhere; max-height: 4.5em; overflow: auto; }
 .date-notice button { flex: none; font-size: 13px; }
@@ -1758,7 +1719,7 @@ button:disabled { opacity: .4; }
   padding-top: 10px;
   border-top: 1px solid var(--line);
 }
-.dining-check { display: block; color: var(--accent-a); background: transparent; border: 1px solid var(--line-strong); border-radius: 12px; padding: 8px; margin-top: 10px; font-size: 13px; }
+.dining-check { display: flex; align-items:center; gap:6px; color: var(--accent-a); background: transparent; border: 1px solid var(--line-strong); border-radius: 12px; padding: 8px; margin-top: 10px; font-size: 13px; }
 .composer input { min-width: 0; flex: 1; border-bottom: none; padding: 10px 2px; }
 .send {
   flex: none;
@@ -1800,12 +1761,12 @@ button:disabled { opacity: .4; }
 }
 .md a { color: var(--accent-a); }
 .md hr { border: none; border-top: 1px solid var(--line); margin: 12px 0; }
-.proposals { display: flex; flex-direction: column; gap: 8px; margin: 0 0 8px; }
+.proposals { overflow-y:auto; max-height:40%; overflow-wrap:anywhere; display: flex; flex-direction: column; gap: 8px; margin: 0 0 8px; }
 .proposal {
-  border: 1px solid var(--line-strong);
-  border-radius: 12px;
-  padding: 10px 12px;
-  background: #fff;
+  padding: 14px 16px;
+  border-radius: 20px;
+  background:var(--panel);
+  box-shadow:var(--edge);
 }
 .proposal-title { margin: 0; font-size: 13px; font-weight: 600; }
 .proposal-meta { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
@@ -1821,8 +1782,8 @@ button:disabled { opacity: .4; }
 .pending-row small { display: block; margin-top: 5px; color: var(--muted); }
 .pending-once p, .date-settings p { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.6; }
 .pending-once button, .date-settings button { flex: none; min-height: 44px; font-size: 14px;
-  border: 0; background: transparent; color: #4a51b6; cursor: pointer; }
-.date-settings button { background: #f1f2ff; font-weight: 600; border-radius: 12px; }
+  border: 0; background: transparent; color: var(--accent-a); cursor: pointer; }
+.date-settings button { background: #d6eee6; font-weight: 600; border-radius: 12px; }
 .date-settings small:empty { display: none; }
 .once {
   width: min(90vw, 384px); max-height: 86dvh; overflow: auto; margin: auto;

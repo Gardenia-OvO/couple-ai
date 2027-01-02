@@ -1,6 +1,7 @@
 <script setup>
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 
+import LensIcon from "./LensIcon.vue";
 import { api } from "./api.js";
 import { canDeleteMemory, memoryAbout, nameOf, shortDate } from "./labels.js";
 
@@ -25,6 +26,15 @@ const groups = [
 ];
 const displayed = computed(() => rows.value.filter(row => row.visibility === tab.value));
 const content = ref("");
+const composing = ref(false);
+const editor = ref(null);
+async function toggleEditor() {
+  composing.value = !composing.value;
+  if (composing.value) {
+    await nextTick();
+    editor.value?.focus();
+  }
+}
 const category = ref("其他");
 const subject = ref("self");
 const subjects = computed(() => {
@@ -101,7 +111,7 @@ watch(busy, writing => {
 async function add() {
   const text = content.value.trim();
   if (!text || props.pause || busy.value || loading.value) return;
-  if (visibility.value === "shared" && !window.confirm(`将这条记忆共享给对方和对方的助手？\n\n${text}`)) return;
+  if (visibility.value === "shared" && !window.confirm(`将这条记忆共享给对方和对方的助理？\n\n${text}`)) return;
   busy.value = true;
   error.value = "";
   try {
@@ -115,6 +125,7 @@ async function add() {
       rows.value = [created, ...rows.value];
     }
     content.value = "";
+    composing.value = false;
   } catch (e) {
     error.value = e.message;
   } finally {
@@ -125,7 +136,7 @@ async function add() {
 async function changeVisibility(row) {
   if (!canDeleteMemory(row, props.me?.id) || props.pause || busy.value || loading.value) return;
   const next = row.visibility === "shared" ? "private" : "shared";
-  const message = next === "shared" ? "共享给对方和对方的助手？" : "撤回共享？对方已看到的内容和以前的聊天仍会保留。";
+  const message = next === "shared" ? "共享给对方和对方的助理？" : "撤回共享？对方已看到的内容和以前的聊天仍会保留。";
   if (!window.confirm(`${message}\n\n${row.content}`)) return;
   busy.value = true;
   error.value = "";
@@ -169,12 +180,17 @@ async function remove(row) {
 
 <template>
   <section class="memory">
-    <h2>记忆</h2>
-
-    <div class="add">
+    <div class="title-row">
+      <h2>记忆</h2>
+      <button class="compose" :aria-expanded="composing" :disabled="busy" @click="toggleEditor">
+        <LensIcon :name="composing ? 'close' : 'plus'" :size="17"/>
+        {{ composing ? "收起" : content.trim() ? "继续编辑" : "记一条" }}
+      </button>
+    </div>
+    <div v-if="composing" class="add">
       <label>
         <input
-          v-model="content"
+          ref="editor" v-model="content"
           aria-label="记忆内容"
           placeholder="记一条新记忆…"
           :disabled="busy"
@@ -200,46 +216,42 @@ async function remove(row) {
         <label>
           <span class="label-line">查看权限</span>
           <select v-model="visibility" :disabled="busy">
-            <option value="private">仅我和我的助手</option>
-            <option value="shared" :disabled="members.length !== 2">双方和各自的助手</option>
+            <option value="private">仅我和我的助理</option>
+            <option value="shared" :disabled="members.length !== 2">双方和各自的助理</option>
           </select>
         </label>
         <button class="primary small" :disabled="!!pause || busy || loading || !content.trim() || (subject === 'partner' && members.length !== 2)" @click="add">
           {{ busy ? "…" : visibility === "shared" ? "共享" : "保存" }}
         </button>
       </div>
-      <p v-if="error" class="error">{{ error }}</p>
     </div>
+    <p v-if="error" role="alert" class="error">{{ error }}</p>
 
-    <div class="row groups">
+    <div class="segments groups">
       <button v-for="group in groups" :key="group.value" :aria-pressed="tab === group.value"
-        @click="tab = group.value">{{ group.label }} · {{ rows.filter(r => r.visibility === group.value).length }}</button>
+        @click="tab = group.value">
+          <LensIcon :name="group.value === 'private' ? 'lock' : 'us'" :size="15"/>{{ group.label }}
+          <span v-if="!pause && !loading && !error">{{ rows.filter(r => r.visibility === group.value).length }}</span>
+        </button>
     </div>
     <div class="list">
       <p v-if="pauseText" class="hint center" role="status">{{ pauseText }}</p>
       <p v-else-if="loading" class="hint center">读取中…</p>
-      <p v-else-if="!displayed.length" class="hint center">暂无记忆</p>
+      <p v-else-if="!error && !displayed.length" class="hint center">{{ tab === "private" ? "还没有私人记忆" : "还没有共享的记忆" }}</p>
 
       <article v-for="row in displayed" :key="row.id" class="item">
-        <div class="meta">
-          <span class="tag">{{ memoryAbout(row) }}</span>
-          <span class="tag">{{ row.category }}</span>
-          <span>{{ nameOf(row.created_by, me?.id, members) }}</span>
-          <span class="dot">·</span>
-          <span>{{ shortDate(row.created_at) }}</span>
-          <button v-if="canDeleteMemory(row, me?.id)" class="scope"
-            :disabled="!!pause || busy || loading || (row.visibility === 'private' && members.length !== 2)"
-            @click="changeVisibility(row)">{{ row.visibility === "shared" ? "撤回共享" : "共享" }}</button>
-          <button
-            v-if="canDeleteMemory(row, me?.id)"
-            class="delete"
-            :disabled="!!pause || busy || loading"
-            @click="remove(row)"
-          >
-            删除
-          </button>
-        </div>
         <p class="content">{{ row.content }}</p>
+        <div class="meta">
+          <span>{{ memoryAbout(row) }} · {{ row.category }}</span>
+          <span v-if="row.visibility === 'shared'">{{ nameOf(row.created_by, me?.id, members) }}记录</span>
+          <time>{{ shortDate(row.created_at) }}</time>
+          <div v-if="canDeleteMemory(row, me?.id)" class="actions">
+            <button class="scope"
+              :disabled="!!pause || busy || loading || (row.visibility === 'private' && members.length !== 2)"
+              @click="changeVisibility(row)">{{ row.visibility === "shared" ? "撤回共享" : "共享" }}</button>
+            <button class="delete" :disabled="!!pause || busy || loading" @click="remove(row)">删除</button>
+          </div>
+        </div>
       </article>
     </div>
   </section>
@@ -326,25 +338,18 @@ select {
   font-size: 11px;
   color: var(--muted);
 }
-.tag {
-  padding: 1px 7px;
-  border: 1px solid var(--line-strong);
-  border-radius: 999px;
-  color: var(--ink);
+.compose {
+  display:flex; align-items:center; gap:4px; padding:9px 16px; color:white; background:var(--gradient);
+  border:0; border-radius:22px; box-shadow:var(--jade-inner); font-size:14px; font-weight:600
 }
-.dot { color: #c4c9d1; }
-.groups { background: var(--line); border-radius: 14px; padding: 4px; gap: 4px; }
-.groups button { flex: 1; border: 0; border-radius: 11px; background: transparent; padding: 9px 0; color: var(--muted); }
-.groups button[aria-pressed="true"] { background: var(--gradient); color: white; }
-.meta { flex-wrap: wrap; }
-.scope { margin-left: auto; background: none; border: none; color: var(--ink); font-size: 12px; }
-.delete {
-  padding: 2px 4px;
-  border: none;
-  background: none;
-  color: var(--muted);
-  font-size: 11px;
+.compose[aria-expanded=true] { color:var(--ink); background:var(--panel); box-shadow:var(--edge) }
+.groups span { opacity:.9; font-size:12px }
+.meta { flex-wrap:wrap; gap:3px 10px; font-size:12px; margin-top:7px }
+.actions { display:flex; gap:8px; margin-left:auto }
+.actions button { font-size:13px; padding:7px 4px; color:var(--accent-a); border:none; background:none; font-weight:600 }
+.actions .delete { color:var(--muted); font-weight:400 }
+.content { margin:0; font-size:16px; line-height:1.6; word-break:break-word }
+@media(max-width:350px) {
+  .add .row:last-child { align-items:stretch; flex-direction:column }
 }
-.delete:disabled { opacity: .4; }
-.content { margin: 6px 0 0; font-size: 15px; line-height: 1.7; word-break: break-word; }
 </style>

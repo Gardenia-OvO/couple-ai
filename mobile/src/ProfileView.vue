@@ -1,14 +1,10 @@
-<!-- 个人资料：昵称、头像、手机号、生日、爱好、所在城市 + 改密码。
-
-     字段分成「必填」和「可选」两组，界面上用徽标标出来：
-       必填：昵称、手机号（正式环境；测试期可暂不绑定）、密码（改密码时）
-       可选：头像、生日、爱好、所在城市 / 区域
-
-     手机号和所在城市只在本人资料里出现。空间资料页把昵称/头像/生日/爱好给伴侣看，
-     但不会带手机号和城市——手机号是账号凭证，城市是定位被拒绝时的兜底。 -->
+<!-- 个人资料按空间内的可见范围分组。 -->
 <script setup>
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 
+import DetailHead from "./DetailHead.vue";
+import LensIcon from "./LensIcon.vue";
+import JoinSpace from "./JoinSpace.vue";
 import AvatarCropper from "./AvatarCropper.vue";
 import BirthdaySelect from "./BirthdaySelect.vue";
 import { api } from "./api.js";
@@ -108,10 +104,6 @@ const fileInput = ref(null);
 // 裁剪弹层：cropSrc 有值就是打开状态
 const cropSrc = ref("");
 
-const inviteCode = ref("");
-const joining = ref(false);
-const joinError = ref("");
-
 // 按账号检查所有空间，单人空间也占用名额。
 const hasSpace = computed(() => Boolean(props.space || props.spaces.length));
 const currentCount = computed(() => `${props.members.length}/2`);
@@ -119,7 +111,7 @@ const currentSpaceName = computed(() => props.space?.spacename || "还没有空�
 
 // 和后端 register/changePassword 用的是同一条规则：四类字符至少占三类。
 const PASSWORD_GROUPS = [/[A-Za-z]/, /[A-Z]/, /[a-z]/, /[0-9]/];
-const NEW_PASSWORD_RULE = "密码至少需要包含英文字符、大写英文字母、小写英文字母、数字中的三项";
+const NEW_PASSWORD_RULE = "大写字母、小写字母、数字至少选两类。";
 const PHONE_PATTERN = /^1[3-9]\d{9}$/;
 
 // ── 生日：年 / 月 / 日 三个下拉 ──────────────────────────────
@@ -272,34 +264,6 @@ async function saveProfile() {
   }
 }
 
-function describeJoinError(e) {
-  if (e.code === "InvalidInviteCode") return e.message || "邀请码无效，请对方重新邀请";
-  if (e.code === "SpaceFull") return "这个空间已经有两个人了，加不进去";
-  if (e.code === "AlreadyInFullSpace") {
-    return "一个账号只能属于一个情侣空间。先去「空间资料」退出当前空间，再加入别的";
-  }
-  return e.message || "加入失败";
-}
-
-async function joinWithCode() {
-  joinError.value = "";
-  if (!inviteCode.value.trim() || joining.value) return;
-  if (hasSpace.value) {
-    joinError.value = "已有情侣空间，先在「空间资料」退出再加入别的";
-    return;
-  }
-  joining.value = true;
-  try {
-    const joined = await api.joinSpace(inviteCode.value.trim());
-    inviteCode.value = "";
-    emit("joined-space", joined);
-  } catch (e) {
-    joinError.value = describeJoinError(e);
-  } finally {
-    joining.value = false;
-  }
-}
-
 function switchSpace(event) {
   emit("switch-space", Number(event.target.value));
 }
@@ -327,11 +291,11 @@ function onAvatarPicked(event) {
   if (!file) return;
   error.value = "";
   if (!file.type.startsWith("image/")) {
-    error.value = "请选一张图片";
+    showToast("请选择图片文件。");
     return;
   }
   if (file.size > 8 * 1024 * 1024) {
-    error.value = "图片太大了，选 8MB 以内的";
+    showToast("请选择 8 MB 以内的图片。");
     return;
   }
   // object URL 不用把几 MB 的图读成 base64，交给弹层里的 <img> 解码
@@ -354,7 +318,7 @@ function closeCropper() {
 function applyCrop(dataUrl) {
   form.avatar = dataUrl;
   closeCropper();
-  flash("头像已更新，记得点「保存资料」");
+  showToast("头像已调整，保存资料后生效。");
 }
 
 function removeAvatar() {
@@ -363,18 +327,20 @@ function removeAvatar() {
 
 // ── 改密码 ────────────────────────────────────────────────────
 
+const passwordError = ref("");
+const passwordNotice = ref("");
 async function changePassword() {
-  error.value = "";
+  passwordNotice.value = passwordError.value = "";
   if (!password.old || !password.new) {
-    error.value = "当前密码和新密码都要填";
+    passwordError.value = "当前密码和新密码都要填";
     return;
   }
   if (PASSWORD_GROUPS.filter((re) => re.test(password.new)).length < 3) {
-    error.value = NEW_PASSWORD_RULE;
+    passwordError.value = NEW_PASSWORD_RULE;
     return;
   }
   if (password.new !== password.confirm) {
-    error.value = "两次输入的新密码不一致";
+    passwordError.value = "两次输入的新密码不一致";
     return;
   }
 
@@ -386,11 +352,11 @@ async function changePassword() {
     password.old = "";
     password.new = "";
     password.confirm = "";
-    flash("密码已更新，其他设备需要重新登录");
+    passwordNotice.value = "密码已更新，其他设备需要重新登录。";
   } catch (e) {
-    if (e.code === "InvalidCurrentPassword") error.value = "当前密码不对";
-    else if (e.code === "InvalidPassword") error.value = e.message;
-    else error.value = e.message || "改密码失败";
+    if (e.code === "InvalidCurrentPassword") passwordError.value = "当前密码不对";
+    else if (e.code === "InvalidPassword") passwordError.value = e.message;
+    else passwordError.value = e.message || "改密码失败";
   } finally {
     busy.value = false;
   }
@@ -404,13 +370,13 @@ async function changePassword() {
     </Transition>
   </Teleport>
   <section class="detail-page profile-page">
-    <div class="page-head">
-      <button class="back" @click="emit('back')">← 返回</button>
-      <h2>个人资料</h2>
-      <p>这些信息只属于你。伴侣在空间资料里能看到昵称、头像、生日和爱好，但看不到手机号和所在城市。</p>
-    </div>
-
+    <DetailHead title="个人资料" @back="emit('back')"/>
+    <JoinSpace v-if="!hasSpace" class="card" :has-space="hasSpace" @joined-space="emit('joined-space', $event)"/>
     <div class="card">
+      <div class="section-head">
+        <h3>伴侣可见</h3>
+        <span class="access" title="登录用户名，不可修改">@{{ me?.username }}</span>
+      </div>
       <div class="avatar-row">
         <img v-if="form.avatar" class="avatar" :src="form.avatar" alt="我的头像" />
         <span v-else class="avatar avatar-fallback">{{ initial }}</span>
@@ -424,52 +390,16 @@ async function changePassword() {
           <button v-if="form.avatar" class="ghost tiny" :disabled="saving" @click="removeAvatar">
             移除
           </button>
-          <span class="hint">可选 · 选好图后自己框：拖动挪位置，双指缩放</span>
         </div>
         <input ref="fileInput" class="file" type="file" accept="image/*" @change="onAvatarPicked" />
       </div>
 
       <label>
-        <span class="label-line">
-          登录用户名
-          <em class="badge fixed">不可修改</em>
-        </span>
-        <input :value="me?.username || ''" disabled />
-        <small>注册后就是登录名；正式环境里它和手机号绑定。</small>
+        <span class="label-line">昵称（必填）<small class="limit">{{ form.display_name.length }}/20</small></span>
+        <input v-model="form.display_name" required maxlength="20" placeholder="你的昵称" />
       </label>
-
-      <label>
-        <span class="label-line">
-          昵称
-          <em class="badge required">必填</em>
-        </span>
-        <input v-model="form.display_name" maxlength="20" placeholder="想让 Ta 看到的名字" />
-        <small>1–20 个字符，会显示在对话气泡和空间资料里。</small>
-      </label>
-
-      <label>
-        <span class="label-line">
-          手机号
-          <em class="badge required">正式环境必填</em>
-          <em class="badge optional">测试期可留空</em>
-        </span>
-        <input
-          v-model="form.phone"
-          inputmode="tel"
-          autocomplete="tel"
-          placeholder="11 位手机号"
-        />
-        <small>
-          账号的用户名和手机号绑定。绑定发生在注册时；这里可以换绑。
-          当前测试阶段留空也能保存。
-        </small>
-      </label>
-
       <div class="field">
-        <span class="label-line">
-          生日
-          <em class="badge optional">可选</em>
-        </span>
+        <span class="label-line">生日</span>
         <div class="birthday-row">
           <BirthdaySelect
             v-model="birthYear"
@@ -498,142 +428,74 @@ async function changePassword() {
       </div>
 
       <label>
-        <span class="label-line">
-          性别
-          <em class="badge optional">可选</em>
-        </span>
+        <span class="label-line">爱好<small class="limit">{{ form.hobbies.length }}/100</small></span>
+        <textarea v-model="form.hobbies" rows="2" maxlength="100" placeholder="摄影、散步、看展"></textarea>
+      </label>
+    </div>
+    <div class="card">
+      <label>
+        <span class="label-line">性别</span>
         <select v-model="form.gender">
-          <option value="">不填</option>
-          <option value="female">女</option>
-          <option value="male">男</option>
+          <option value="">不填，使用名字</option>
+          <option value="female">女 · 她</option>
+          <option value="male">男 · 他</option>
         </select>
-        <small>助手对你说「你」，对另一半说「她」或「他」。不填就用名字，不会按名字猜。</small>
+        <small>仅用于助理称呼，空间资料不显示。</small>
       </label>
-
+      <h3 class="private-fields"><LensIcon name="lock" :size="16"/>联系方式与地区 · 仅自己可见</h3>
       <label>
-        <span class="label-line">
-          爱好
-          <em class="badge optional">可选</em>
-        </span>
-        <textarea
-          v-model="form.hobbies"
-          rows="2"
-          maxlength="100"
-          placeholder="比如：摄影、散步、看展"
-        ></textarea>
-        <small>最多 100 个字符。</small>
+        <span class="label-line">绑定手机号（正式环境必填）</span>
+        <input v-model="form.phone" inputmode="tel" autocomplete="tel" placeholder="11 位手机号" />
+        <small>测试期可留空，保存新号码会更换绑定。</small>
       </label>
-
       <label>
-        <span class="label-line">
-          所在城市 / 区域
-          <em class="badge optional">可选</em>
-        </span>
-        <input
-          v-model="form.area" :disabled="locating"
-          maxlength="40"
-          placeholder="例如：杭州市西湖区"
-        />
-        <small>
-          问附近去哪时，手机会先要定位。定位被拒绝或拿不到时，用这里兜底。
-          不会出现在空间资料里。
-        </small>
+        <span class="label-line">所在城市或区域</span>
+        <input v-model="form.area" :disabled="locating" maxlength="40" placeholder="定位不可用时用于附近搜索" />
       </label>
-
       <div v-if="areaLookupEnabled" class="avatar-actions">
         <button type="button" class="line tiny" :disabled="locating || saving" @click="fillArea">{{ locating ? "正在定位…" : "定位并填入市区" }}</button>
-        <small role="status">{{ locationHint || "点击后将坐标发至后端和百度地图，仅用于查询市区。" }}</small>
+        <small role="status">{{ locationHint || "定位会将坐标发给服务器和百度地图，仅用于查询市区。" }}</small>
       </div>
-      <p v-if="error" class="error">{{ error }}</p>
-      <p v-if="notice" class="notice">{{ notice }}</p>
-
-      <button class="primary" :disabled="saving || locating" @click="saveProfile">
-        {{ saving ? "保存中…" : "保存资料" }}
-      </button>
     </div>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+    <button class="primary" :disabled="saving || locating" @click="saveProfile">
+      {{ saving ? "保存中…" : "保存资料" }}
+    </button>
 
-    <div class="card">
-      <div class="section-head">
-        <h3>情侣空间</h3>
-        <span class="hint">{{ currentCount }} 人</span>
-      </div>
-
-      <p class="space-line">
-        当前：<strong>{{ currentSpaceName }}</strong>
-      </p>
-
+    <div v-if="hasSpace" class="card">
+      <button class="space-link" @click="emit('open-space')">
+        <LensIcon name="us"/><strong>{{ currentSpaceName }}</strong>
+        <small>{{ currentCount }} 人</small><LensIcon name="right" :size="16"/>
+      </button>
+      <small>每个账号限一个空间，换空间前请先退出。</small>
       <label v-if="spaces.length > 1">
         <span class="label-line">切换空间</span>
-        <select :value="space?.id" :disabled="joining" @change="switchSpace">
+        <select :value="space?.id" @change="switchSpace">
           <option v-for="one in spaces" :key="one.id" :value="one.id">{{ one.spacename }}</option>
         </select>
       </label>
 
-      <label>
-        <span class="label-line">
-          加入 Ta 的空间
-          <em class="badge optional">填邀请码</em>
-        </span>
-        <input
-          v-model="inviteCode"
-          autocomplete="off"
-          placeholder="8 位，比如 AB3K9P2M"
-          :disabled="joining || hasSpace"
-          @keyup.enter="joinWithCode"
-        />
-        <small v-if="hasSpace" class="warn">
-          每个账号只能属于一个情侣空间。换空间前，请先退出已有空间。
-        </small>
-        <small v-else>一个账号只能属于一个情侣空间。</small>
-      </label>
-
-      <button
-        class="primary"
-        :disabled="joining || hasSpace || !inviteCode.trim()"
-        @click="joinWithCode"
-      >
-        {{ joining ? "加入中…" : "加入空间" }}
-      </button>
-      <button v-if="hasSpace" class="line" @click="emit('open-space')">
-        去空间资料退出当前空间
-      </button>
-      <p v-if="joinError" class="error">{{ joinError }}</p>
     </div>
-
-    <div class="card">
-      <div class="section-head">
-        <h3>修改密码</h3>
-        <span class="hint">三个字段都必填</span>
-      </div>
-
-      <label>
-        <span class="label-line">
-          当前密码
-          <em class="badge required">必填</em>
-        </span>
-        <input v-model="password.old" type="password" autocomplete="current-password" />
-      </label>
-      <label>
-        <span class="label-line">
-          新密码
-          <em class="badge required">必填</em>
-        </span>
-        <input v-model="password.new" type="password" autocomplete="new-password" />
-        <small>{{ NEW_PASSWORD_RULE }}</small>
-      </label>
-      <label>
-        <span class="label-line">
-          确认新密码
-          <em class="badge required">必填</em>
-        </span>
-        <input v-model="password.confirm" type="password" autocomplete="new-password" />
-      </label>
-
-      <button class="line" :disabled="busy" @click="changePassword">
-        {{ busy ? "提交中…" : "更新密码" }}
-      </button>
-      <small class="hint">改完密码后，其他设备上的登录会失效。</small>
-    </div>
+    <details class="card password">
+      <summary>修改密码</summary>
+      <form @submit.prevent="changePassword">
+        <label><span class="label-line">当前密码</span>
+          <input v-model="password.old" type="password" autocomplete="current-password" required />
+        </label>
+        <label><span class="label-line">新密码</span>
+          <input v-model="password.new" type="password" autocomplete="new-password" required />
+          <small>{{ NEW_PASSWORD_RULE }}</small>
+        </label>
+        <label><span class="label-line">确认新密码</span>
+          <input v-model="password.confirm" type="password" autocomplete="new-password" required />
+        </label>
+        <p v-if="passwordError" class="error" role="alert">{{ passwordError }}</p>
+        <p v-if="passwordNotice" class="notice" role="status">{{ passwordNotice }}</p>
+        <small v-else>更新后其他设备需要重新登录。</small>
+        <button class="line" :disabled="busy">{{ busy ? "提交中…" : "更新密码" }}</button>
+      </form>
+    </details>
 
     <AvatarCropper
       v-if="cropSrc"
@@ -654,9 +516,15 @@ async function changePassword() {
 }
 .toast-enter-active, .toast-leave-active { transition: opacity .2s; }
 .toast-enter-from, .toast-leave-to { opacity: 0; }
-.space-line { margin: 0; font-size: 13px; color: var(--muted); }
-.space-line strong { color: var(--ink); font-weight: 600; }
-
+h3, .space-link { display:flex; align-items:center; gap:8px; font-size:15px; margin:0 }
+.space-link { text-align:left; color:inherit; background:none; border:0; padding:0 }
+.private-fields { border-top:1px solid var(--line); padding-top:14px }
+.space-link strong { flex:1; min-width:0 }
+.space-link small { flex:none }
+.password summary { cursor:pointer; font-size:15px; font-weight:600 }
+.password form { display:grid; gap:12px; margin-top:12px }
+.profile-page .card { gap:12px }
+.avatar-row .avatar-actions .line { padding:8px 14px }
 .avatar-row { display: flex; align-items: center; gap: 14px; }
 .avatar {
   flex: none;
@@ -674,7 +542,7 @@ async function changePassword() {
   background: var(--gradient);
 }
 .avatar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.avatar-actions .hint { flex-basis: 100%; }
+
 .file { display: none; }
 
 label { display: flex; flex-direction: column; gap: 6px; }
@@ -682,17 +550,6 @@ label { display: flex; flex-direction: column; gap: 6px; }
 .field { display: flex; flex-direction: column; gap: 6px; }
 .birthday-row { display: flex; gap: 10px; }
 select:disabled { color: #c3c8d0; border-bottom-style: dashed; }
-.badge {
-  font-style: normal;
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-size: 10px;
-  letter-spacing: .04em;
-}
-.badge.required { color: #c04a5c; border: 1px solid #f0c3ca; background: #fdf3f5; }
-.badge.optional { color: var(--muted); border: 1px solid var(--line); }
-.badge.fixed { color: var(--muted); border: 1px solid var(--line); }
-
 .tiny { width: auto; padding: 6px 12px; border-radius: 999px; font-size: 12px; }
 .ghost {
   border: none;
@@ -704,5 +561,5 @@ select:disabled { color: #c3c8d0; border-bottom-style: dashed; }
 
 .error { margin: 0; font-size: 13px; color: #d9534f; }
 .notice { margin: 0; font-size: 13px; color: #3f8f68; }
-.hint { margin: 0; font-size: 11px; color: var(--muted); line-height: 1.6; }
+
 </style>

@@ -167,7 +167,7 @@ export const api = {
   scheduleDraft: change => scheduleRequest("drafts", change),
   scheduleAssistant: (text, zone, dining = false) => scheduleRequest("assistant", { text, zone, dining }),
   confirmSchedule: ({ draft_id, change }) => scheduleRequest("confirm", { draft_id, change, confirmed: true }),
-  checkDining: slot => scheduleRequest("dining-check", slot),
+  checkDining: (slot, signal) => scheduleRequest("dining-check", slot, signal),
   confirmActivity(spaceId, body) {
     return request(`/api/spaces/${spaceId}/reminders`, { method: "POST", body });
   },

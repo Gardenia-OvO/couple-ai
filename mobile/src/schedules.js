@@ -46,3 +46,24 @@ export function slotLabel(row) {
   const to = row.end.slice(row.start.slice(0, 10) === row.end.slice(0, 10) ? 11 : 0, 16).replace("T", " ");
   return from + " – " + to + " · " + row.zone;
 }
+
+// 双人活动只约定见面时刻。检查时长由本人在本机选择，不写入活动。
+// 已有方案传带偏移的时间，新建表单传设备当地时间。用绝对时间加时长，跨日和夏令时不截断。
+export function diningWindow(value, minutes) {
+  if (!value || !Number.isInteger(minutes) || minutes <= 0) return null;
+  const at = new Date(value);
+  if (!Number.isFinite(+at)) return null;
+  if (value.length === 16 && localMinute(at) !== value) return null;
+  const until = new Date(+at + minutes * 60000);
+  if (!Number.isFinite(+until) || at.getUTCFullYear() < 1900 || until.getUTCFullYear() > 9997) return null;
+  return { zone: "UTC", start: at.toISOString().slice(0, 16), end: until.toISOString().slice(0, 16) };
+}
+
+export function diningRange(slot) {
+  const from = localMinute(new Date(slot.start + "Z"));
+  const to = localMinute(new Date(slot.end + "Z"));
+  const day = from.slice(0, 10);
+  const endDay = to.slice(0, 10);
+  const prefix = day === endDay ? "" : moveDay(day, 1) === endDay ? "次日 " : endDay + " ";
+  return from.slice(11) + " – " + prefix + to.slice(11);
+}

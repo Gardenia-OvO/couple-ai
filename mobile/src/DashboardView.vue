@@ -5,10 +5,12 @@ import { localMinute } from "./once.js";
 import { deviceZone, moveDay, today } from "./schedules.js";
 import { activityLabel, actor, agenda, localStamp } from "./activities.js";
 import { illustration, scenes } from "./scenes.js";
+import DetailHead from "./DetailHead.vue";
 import LensIcon from "./LensIcon.vue";
+import PrivateDiningCheck from "./PrivateDiningCheck.vue";
 
 const props = defineProps({
-  me: Object, members: Array, space: Object, copied: Boolean, page: String, clock: Number,
+  me: Object, members: Array, space: Object, copied: Boolean, page: String, clock: Number, initialDay: String, dinner: Object,
 });
 const emit = defineEmits(["navigate", "schedule", "copy"]);
 const partner = computed(() => props.members.find(m => m.user_id !== props.me.id));
@@ -22,7 +24,7 @@ const greeting = computed(() => {
 });
 const dateTitle = computed(() => now.value.toLocaleDateString("zh-CN", { month:"long", day:"numeric", weekday:"short" }));
 const week = computed(() => Array.from({length: 7}, (_, i) => moveDay(start.value, i)));
-const day = ref(today());
+const day = ref(week.value.includes(props.initialDay) ? props.initialDay : today());
 const screen = ref("main");
 const panel = ref(null);
 const events = ref([]);
@@ -37,6 +39,8 @@ const selected = ref(null);
 const scene = ref("dining");
 const style = ref(props.me.gender === "female" ? "flower" : "cap");
 const time = ref("");
+// 核对范围留在当前页面。共享请求仍只含双方约定的时间、地点和活动信息。
+const checkMinutes = ref(60);
 const place = ref("");
 const action = ref("");
 const revision = ref(0);
@@ -70,8 +74,8 @@ const heroStamp = computed(() => {
   const date = ["今天","明天","后天"][index] || stamp.slice(5,10).replace("-", "/");
   return date + " " + stamp.slice(11) + " · " + p.place;
 });
-const title = computed(() => ({choose:"发起邀请", form:editing.value?"提议改约":"邀请详情",
-  detail:"活动详情", close:"确认操作"})[screen.value]);
+const title = computed(() => ({choose:"想一起做什么？", form:editing.value?"提议改约":"发起邀请",
+  detail:"活动详情", close:closeLabel.value})[screen.value]);
 const closeLabel = computed(() => ({cancel:"取消约定", withdraw: active.value?.agreed_at?"撤回改约":"撤回邀请",
   decline:active.value?.agreed_at?"婉拒改约":"婉拒邀请"})[action.value]);
 const stale = computed(() => editing.value && (!active.value || active.value.revision !== revision.value));
@@ -146,6 +150,11 @@ function resume() {
 }
 watch(() => partner.value?.user_id, () => { suspend(); unavailable.value = ""; view("main"); refresh(); });
 onMounted(() => {
+  if (props.dinner && partner.value && props.page === "together") {
+    compose("dining");
+    time.value = props.dinner.start;
+    checkMinutes.value = props.dinner.minutes;
+  }
   resume();
   timer = setInterval(refresh, 10000);
   document.addEventListener("visibilitychange", resume);
@@ -160,11 +169,13 @@ onUnmounted(() => {
   window.removeEventListener("offline", suspend);
 });
 function detail(p) {
+  if (screen.value === "main") checkMinutes.value = 60;
   selected.value = p.id;
   revision.value = p.revision;
   view("detail");
 }
 function compose(key, p = null) {
+  if (!p) checkMinutes.value = 60;
   scene.value = key;
   editing.value = !!p;
   revision.value = p?.revision || 0;
@@ -226,10 +237,7 @@ async function save(kind, proposal) {
 
 <template>
   <section ref="panel" class="detail-page dashboard">
-    <div v-if="screen !== 'main'" class="page-head">
-      <button class="back" :disabled="saving" @click="back"><LensIcon name="back" :size="17"/>返回</button>
-      <h2>{{ title }}</h2>
-    </div>
+    <DetailHead v-if="screen !== 'main'" :title="title" :disabled="saving" @back="back"/>
     <div v-else class="greeting">
       <h1 v-if="page === 'today'">{{ greeting }}，{{ nickname }} <span>{{ now.getHours() >= 18 || now.getHours() < 6 ? '☾' : '☀' }}</span></h1>
       <h1 v-else>{{ space?.spacename || '我们' }}</h1>
@@ -242,41 +250,50 @@ async function save(kind, proposal) {
     <p v-else-if="loading" class="card" role="status">正在读取双人活动…</p>
     <p v-if="note" class="feedback" role="status">{{ note }}</p>
     <template v-if="screen === 'main'">
-      <button v-if="!partner || ready" class="poster" @click="openHero">
+      <button v-if="(!partner || ready) && (page !== 'today' || featured)" class="poster" @click="openHero">
         <span class="poster-text">
-          <span v-if="featured" class="badge"><LensIcon name="us" :size="16"/>{{ label(featured) }}</span>
           <strong>{{ hero }}</strong>
           <span v-if="featured" class="when">{{ heroStamp }}</span>
+          <span v-if="featured" class="badge"><LensIcon name="us" :size="16"/>{{ label(featured) }}</span>
+          <span v-else-if="space?.invite_code && !partner" class="code">{{ space.invite_code }}</span>
           <span class="gold">{{ heroButton }} <LensIcon name="arrow" :size="16"/></span>
         </span>
         <span class="dome"><img :src="illustration(featured?.scene || 'walk', actor(featured))" alt=""/></span>
       </button>
 
-      <p v-if="!partner && space?.invite_code" class="card">空间邀请码 {{ space.invite_code }}</p>
-      <div v-if="page === 'today'" class="card planner">
-        <div class="section-head">
-          <button @click="emit('schedule',{mode:'list', day})">
-            <b>我的日程</b>
+      <template v-if="page === 'today'">
+        <div class="card planner">
+          <div class="section-head">
+            <button @click="emit('schedule',{mode:'list', day})">
+              <b>我的日程</b><LensIcon name="right" :size="16"/>
+            </button>
+            <button v-if="daily.length" class="add-day" aria-label="新建日程" @click="emit('schedule',{mode:'draft', day})"><LensIcon name="plus" :size="18"/></button>
+          </div>
+          <div class="week">
+            <button v-for="(d,i) in week" :key="d" :aria-label="d" :aria-pressed="d === day" @click="day=d">
+              {{ "日一二三四五六"[new Date(d+'T12:00').getDay()] }}<b>{{ Number(d.slice(-2)) }}</b>
+              <i :class="{ dot:entries[i].length }"></i>
+            </button>
+          </div>
+          <button v-if="calendarError" class="quiet" @click="loadCalendar">{{ calendarError }}</button>
+          <button v-else-if="!daily.length" aria-label="新建日程" class="quiet" @click="emit('schedule',{mode:'draft', day})">
+            <LensIcon name="plus" :size="16"/>添加当天安排
           </button>
-          <button class="add-day" aria-label="新建日程" @click="emit('schedule',{mode:'draft', day})"><LensIcon name="plus" :size="18"/></button>
-        </div>
-        <div class="week">
-          <button v-for="(d,i) in week" :key="d" :aria-label="d" :aria-pressed="d === day" @click="day=d">
-            {{ "日一二三四五六"[new Date(d+'T12:00').getDay()] }}<b>{{ Number(d.slice(-2)) }}</b>
-            <i :class="{ dot:entries[i].length }"></i>
+          <button v-for="e in daily" :key="e.key" class="entry" @click="e.plan ? detail(e.plan) : emit('schedule',{mode:'draft', day, row:e.item})">
+            <time>{{ e.time }}</time>
+            <span class="symbol"><LensIcon :name="e.plan ? sceneIcons[e.plan.scene] : e.icon" :size="19"/></span>
+            <span class="caption"><b>{{ e.plan ? scenes[e.plan.scene].title : e.title }}</b><small>{{ e.plan ? '共同约定 · ' : '' }}{{ e.note }}</small></span>
+            <LensIcon name="right" :size="15"/>
           </button>
         </div>
-        <button v-if="calendarError" class="quiet" @click="loadCalendar">{{ calendarError }}</button>
-        <button v-else-if="!daily.length" class="quiet" @click="emit('schedule',{mode:'draft', day})">
-          暂无安排
+        <button v-if="!featured && (ready || !partner)" class="poster compact" @click="openHero">
+          <span class="poster-text"><strong>{{ partner ? "和" + partnerName + "一起" : hero }}</strong>
+            <span v-if="!partner && space?.invite_code" class="code">{{ space.invite_code }}</span>
+            <span class="gold">{{ heroButton }} <LensIcon name="arrow" :size="16"/></span>
+          </span>
+          <span class="dome"><img :src="illustration('walk', -1)" alt=""/></span>
         </button>
-        <button v-for="e in daily" :key="e.key" class="entry" @click="e.plan ? detail(e.plan) : emit('schedule',{mode:'draft', day, row:e.item})">
-          <time>{{ e.time }}</time>
-          <span class="symbol"><LensIcon :name="e.plan ? sceneIcons[e.plan.scene] : e.icon" :size="19"/></span>
-          <span class="caption"><b>{{ e.plan ? scenes[e.plan.scene].title : e.title }}</b><small>{{ e.plan ? '共同约定 · ' : '' }}{{ e.note }}</small></span>
-          <LensIcon name="right" :size="15"/>
-        </button>
-      </div>
+      </template>
 
       <template v-else>
         <div v-if="ready && otherPlans.length" class="card planner">
@@ -305,13 +322,14 @@ async function save(kind, proposal) {
     <form v-else-if="screen === 'form'" class="card" @submit.prevent="submit">
       <div class="summary">
         <img :src="illustration(scene, editing ? actor({...active, status:'pending', proposer_id:me.id, confirmed_by:null}) : style === 'cap' ? 0 : 1)" alt=""/>
-        <div><b>{{ scenes[scene].title }}</b><p>邀请{{ partnerName }}</p></div>
+        <div><b>{{ scenes[scene].title }}</b><p>和{{ partnerName }}</p></div>
       </div>
-      <label v-if="!editing">我的形象（双方可见）
+      <label><span class="label-line">见面时间（{{ deviceZone() }}）</span><input v-model="time" type="datetime-local" required/></label>
+      <label><span class="label-line">见面地点</span><input v-model="place" maxlength="80" placeholder="输入店名或碰面地点" required/></label>
+      <PrivateDiningCheck v-if="scene === 'dining' && ready && !stale" :start="time" v-model:minutes="checkMinutes"/>
+      <label v-if="!editing" class="style-choice"><span class="label-line">我的形象（双方可见）</span>
         <select v-model="style"><option value="cap">戴帽子的 i</option><option value="flower">戴花的 i</option></select>
       </label>
-      <label>见面时间（{{ deviceZone() }}）<input v-model="time" type="datetime-local" required/></label>
-      <label>见面地点<input v-model="place" maxlength="80" placeholder="输入店名或碰面地点" required/></label>
       <p v-if="stale" role="alert">活动状态已变化，请返回核对。</p>
       <button class="primary" :disabled="busy || stale">{{ saving ? '正在发送…' : editing ? '发出改约' : '发送邀请' }}</button>
     </form>
@@ -320,23 +338,33 @@ async function save(kind, proposal) {
         <img :src="illustration(active.scene,actor(active))" alt=""/>
         <div><b>{{ scenes[active.scene].title }}</b><p role="status">{{ label(active) }}</p></div>
       </div>
-      <b>{{ localStamp(active.proposed_at) }} · {{ active.place }}</b>
+      <div class="meeting">
+        <b><LensIcon name="clock" :size="17"/>{{ localStamp(active.proposed_at) }} <small>{{ deviceZone() }}</small></b>
+        <b><LensIcon name="place" :size="17"/>{{ active.place }}</b>
+      </div>
+      <PrivateDiningCheck v-if="active.scene === 'dining' && ready" :key="active.id + ':' + active.revision"
+        :start="active.proposed_at" v-model:minutes="checkMinutes"/>
       <template v-if="active.status === 'pending'">
         <p v-if="active.agreed_at">原约定仍有效<br/>{{ localStamp(active.agreed_at) }} · {{ active.agreed_place }}</p>
         <button v-if="active.confirmed_by !== me.id && revision !== active.revision" class="line"
           :disabled="busy" @click="detail(active)">核对最新方案</button>
         <button v-else-if="active.confirmed_by !== me.id" class="primary" :disabled="busy" @click="save('confirm')">确认时间和地点</button>
       </template>
-      <button class="line" :disabled="busy" @click="compose(active.scene,active)">提议改约</button>
-      <button v-if="active.status === 'pending'" class="line" :disabled="busy" @click="close(active.proposer_id === me.id ? 'withdraw' : 'decline')">
-        {{ active.proposer_id === me.id ? "撤回" : "婉拒" }}{{ active.agreed_at ? "改约" : "邀请" }}
-      </button>
-      <button v-if="active.agreed_at" class="line danger-btn" :disabled="busy" @click="close('cancel')">取消约定</button>
+      <div class="other-actions">
+        <button class="line" :disabled="busy" @click="compose(active.scene,active)">提议改约</button>
+        <button v-if="active.status === 'pending'" class="line" :disabled="busy" @click="close(active.proposer_id === me.id ? 'withdraw' : 'decline')">
+          {{ active.proposer_id === me.id ? "撤回" : "婉拒" }}{{ active.agreed_at ? "改约" : "邀请" }}
+        </button>
+      </div>
+      <button v-if="active.agreed_at" class="ghost danger-btn" :disabled="busy" @click="close('cancel')">取消约定</button>
     </div>
     <div v-else-if="active" class="card">
       <p v-if="revision !== active.revision" role="alert">活动已变化，请返回核对最新方案。</p>
-      <b v-else>确定要{{ closeLabel }}吗？</b>
-      <p>{{ action === "cancel" ? "双方的日程中都会移除这份约定，待确认的改约也会关闭。" : active.agreed_at ? "原约定会继续保留。" : "双方的活动列表中都会移除这次邀请。" }}</p>
+      <b v-else>{{ scenes[active.scene].title }}<br/>
+        {{ localStamp(action === "cancel" ? active.agreed_at : active.proposed_at) }} ·
+        {{ action === "cancel" ? active.agreed_place : active.place }}
+      </b>
+      <p>{{ action === "cancel" ? "双方日程都会移除这份约定，待确认的改约也会关闭。" : active.agreed_at ? "原约定会继续保留。" : "双方的活动列表中都会移除这次邀请。" }}</p>
       <button class="line danger-btn" :disabled="busy || revision !== active.revision" @click="save(action)">确认{{ closeLabel }}</button>
       <button class="primary" :disabled="saving" @click="back">再想想</button>
     </div>
@@ -363,7 +391,12 @@ async function save(kind, proposal) {
     inset -1px 0 1px #f6ffeb7a,inset 0 3px 14px #d8fff133,0 13px 25px -12px #073f3b8c;
 }
 .poster-text { display:flex; flex-direction:column; align-items:flex-start; width:49%; font-size:12px; line-height:1.5 }
-.poster strong { margin:12px 0 3px; font-size:clamp(16px,5vw,22px); letter-spacing:-.4px }
+.dashboard .compact { min-height:126px }
+.compact .dome { width:min(31%,110px) }
+.compact .poster-text { width:62% }
+.poster .badge { color:#e5f6ec; margin-top:6px }
+.poster .code { font-size:16px; letter-spacing:2px }
+.poster strong { margin:0 0 3px; font-size:clamp(16px,5vw,22px); letter-spacing:-.4px }
 .poster .when { max-width:100%; display:-webkit-box; overflow:hidden; -webkit-line-clamp:2; -webkit-box-orient:vertical }
 .poster .gold { white-space:nowrap; margin-top:15px; border-radius:30px; padding:9px 15px; gap:10px; font-size:13px; font-weight:650; color:#083932;
   background:linear-gradient(146deg,#ffe1ac,#ffc474 47%,#fbb85f);
@@ -396,13 +429,27 @@ async function save(kind, proposal) {
 .shared svg:last-child { margin-left:auto }
 .choices { display:grid; grid-template-columns:1fr 1fr; gap:12px }
 .choices img { width:min(100%,110px) }
-.summary img { width:32%; flex:none }
+.summary img { width:24%; flex:none }
+.dashboard form.card { gap:12px }
+.dashboard form .summary img { width:clamp(60px,18vw,82px) }
+.dashboard form label { gap:3px }
 .summary b { font-size:19px }
 .dashboard .summary { gap:18px }
 .dashboard p { color:var(--muted); font-size:14px; margin:0 }
 .dashboard .error,.dashboard [role=alert] { color:#9b3327 }
 .dashboard .feedback { text-align:center; font-weight:600; color:var(--accent-a) }
-.dashboard .primary,.dashboard .line { justify-content:center }
+.dashboard .primary,.dashboard .line,.dashboard .danger-btn { justify-content:center }
+.dashboard .danger-btn { color:#963e30; min-height:42px }
+.dashboard .style-choice { flex-direction:row; justify-content:space-between; align-items:center; flex-wrap:wrap }
+.dashboard .style-choice select { width:auto; font-size:14px; border:0; padding:8px 0 }
+.meeting { display:grid; gap:6px }
+.meeting b { display:flex; align-items:center; flex-wrap:wrap; gap:8px; font-size:16px }
+.meeting small { font-weight:400 }
+.other-actions { display:flex; gap:10px; flex-wrap:wrap }
+.other-actions .line { flex:1 1 117px }
+.dashboard .choices button { gap:12px; font-weight:600 }
+.dashboard .greeting h1,.dashboard .caption,.dashboard .summary div { min-width:0 }
+
 @media (max-width:360px) {
   .poster .gold { padding:8px 10px; font-size:12px }
   .dashboard .entry { gap:7px }

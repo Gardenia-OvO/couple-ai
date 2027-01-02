@@ -9,6 +9,8 @@
 <script setup>
 import { computed, reactive, ref, watch } from "vue";
 
+import DetailHead from "./DetailHead.vue";
+import LensIcon from "./LensIcon.vue";
 import { api } from "./api.js";
 
 const props = defineProps({
@@ -42,10 +44,6 @@ function syncFrom(space) {
 // 和 ProfileView 同理：父组件打开空间资料页时会重新拉一次最新资料，
 // 并且总是换一个新对象。盯对象本身才能看到伴侣刚改的纪念日/简介。
 watch(() => props.space, (space) => syncFrom(space), { immediate: true });
-
-const partner = computed(() =>
-  props.members.find((one) => one.user_id !== props.me?.id),
-);
 
 const initialOf = (member) => (member?.display_name || member?.username || "?").slice(0, 1);
 
@@ -115,67 +113,39 @@ async function copyInvite() {
 
 <template>
   <section v-if="space" class="detail-page space-page">
-    <div class="page-head">
-      <button class="back" @click="emit('back')">← 返回</button>
-      <h2>空间资料</h2>
-      <p>空间名称、纪念日和介绍由两人共享。本机待提醒仅自己可见。</p>
-    </div>
-
+    <DetailHead title="空间资料" @back="emit('back')">
+      <template #aside><span class="access"><LensIcon name="us" :size="16"/>双方可见、可修改</span></template>
+    </DetailHead>
     <p v-if="space.invite_code === ''" class="hint">
       旧版资料无法确认属于哪段关系，已隐藏原值。这里仅显示当前成员重新填写的资料。
     </p>
-    <slot />
     <div class="card">
       <label>
-        <span class="label-line">
-          空间名称
-          <em class="badge required">必填</em>
-        </span>
-        <input v-model="form.spacename" maxlength="30" placeholder="比如：小明 &amp; 小红" />
-        <small>1–30 个字符，会显示在邀请卡和空间资料页。</small>
+        <span class="label-line">空间名称（必填）<small class="limit">{{ form.spacename.length }}/30</small></span>
+        <input v-model="form.spacename" maxlength="30" required placeholder="我们的空间" />
       </label>
-
       <label>
-        <span class="label-line">
-          纪念日
-          <em class="badge optional">可选</em>
-        </span>
+        <span class="label-line">纪念日</span>
         <input v-model="form.anniversary" type="date" />
-        <small>在一起的第一天、领证日……你们自己定义。</small>
       </label>
-
       <label>
-        <span class="label-line">
-          空间简介
-          <em class="badge optional">可选</em>
-        </span>
-        <textarea
-          v-model="form.description"
-          rows="3"
-          maxlength="200"
-          placeholder="一句话形容你们这个空间"
-        ></textarea>
-        <small>最多 200 个字符。</small>
+        <span class="label-line">空间简介<small class="limit">{{ form.description.length }}/200</small></span>
+        <textarea v-model="form.description" rows="2" maxlength="200" placeholder="写下你们的故事"></textarea>
       </label>
-
       <p v-if="error" class="error">{{ error }}</p>
       <p v-if="notice" class="notice">{{ notice }}</p>
 
       <button class="primary" :disabled="saving" @click="save">
-        {{ saving ? "保存中…" : "保存空间资料" }}
+        {{ saving ? "保存中…" : "保存资料" }}
       </button>
     </div>
 
     <button v-if="!full && space.invite_code" class="invite" @click="copyInvite">
-      <span class="invite-label">邀请码 · 还差 {{ 2 - members.length }} 个人</span>
+      <span class="invite-label">邀请另一半</span>
       <span class="invite-code">{{ space.invite_code }}</span>
-      <span class="invite-hint">{{ copied ? "已复制 ✓" : "轻触复制" }}</span>
+      <span class="invite-hint">{{ copied ? "已复制 ✓" : "复制邀请码" }}</span>
     </button>
-    <div v-else-if="full" class="full-note">
-      <span>空间已满 · 2/2</span>
-      <small>邀请码已经不需要了，两个人都到齐了。</small>
-    </div>
-    <div v-else class="full-note">
+    <div v-else-if="!full" class="full-note">
       <span>旧邀请码已停用</span>
       <small>为保护过去的记录，旧版单人空间不再接受新成员。如需邀请，请退出后新建空间。</small>
     </div>
@@ -183,7 +153,7 @@ async function copyInvite() {
     <div class="card">
       <div class="section-head">
         <h3>我们</h3>
-        <span class="hint">{{ memberCount }} 人 · 双方可见</span>
+        <span class="hint">{{ memberCount }} 人</span>
       </div>
 
       <article v-for="member in members" :key="member.user_id" class="member">
@@ -199,22 +169,15 @@ async function copyInvite() {
           <p class="member-meta">
             <span>@{{ member.username }}</span>
             <span v-if="member.birthday">生日 {{ member.birthday }}</span>
-            <span v-else>生日未填</span>
           </p>
-          <p class="member-hobbies">{{ member.hobbies || "爱好还没填" }}</p>
+          <p v-if="member.hobbies" class="member-hobbies">{{ member.hobbies }}</p>
         </div>
       </article>
 
-      <p v-if="partner" class="hint">
-        {{ partner.display_name || partner.username }} 的资料来自 Ta 的个人资料页，改完这边刷新就能看到。
-      </p>
-      <p v-else-if="space.invite_code" class="hint">对方还没加入这个空间。把上面的邀请码发给 Ta 就能进来。</p>
     </div>
 
+    <slot />
     <div class="card danger">
-      <div class="section-head">
-        <h3>退出当前空间</h3>
-      </div>
       <p class="hint">
         {{ leaveNotice }}
       </p>
@@ -228,16 +191,6 @@ async function copyInvite() {
 
 <style scoped>
 label { display: flex; flex-direction: column; gap: 6px; }
-.badge {
-  font-style: normal;
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-size: 10px;
-  letter-spacing: .04em;
-}
-.badge.required { color: #c04a5c; border: 1px solid #f0c3ca; background: #fdf3f5; }
-.badge.optional { color: var(--muted); border: 1px solid var(--line); }
-
 .danger { border-color: #f0c3ca; }
 
 .invite {
@@ -262,7 +215,7 @@ label { display: flex; flex-direction: column; gap: 6px; }
   background-clip: text;
   color: transparent;
 }
-.invite-hint { font-size: 11px; color: #b8bec7; }
+.invite-hint { font-size: 12px; color:var(--accent-a) }
 .full-note {
   display: flex;
   flex-direction: column;
@@ -300,5 +253,5 @@ label { display: flex; flex-direction: column; gap: 6px; }
 
 .error { margin: 0; font-size: 13px; color: #d9534f; }
 .notice { margin: 0; font-size: 13px; color: #3f8f68; }
-.hint { margin: 0; font-size: 11px; color: var(--muted); line-height: 1.6; }
+.hint { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.6; }
 </style>

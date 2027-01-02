@@ -256,7 +256,7 @@ onBeforeUnmount(() => {
       <div class="crop-sheet" role="dialog" aria-modal="true" aria-label="调整头像">
         <div class="crop-head">
           <h3>调整头像</h3>
-          <p>拖动挪位置，双指／滚轮／滑杆缩放。方框里看到的就是头像。</p>
+          <p>拖动调整位置，双指或滚轮缩放。</p>
         </div>
 
         <div
@@ -320,7 +320,7 @@ onBeforeUnmount(() => {
   gap: 14px;
   padding: 18px 16px 16px;
   border-radius: 18px;
-  background: var(--bg, #fbfbfc);
+  background: linear-gradient(155deg,#fffcf4,#ecf7f2);
   color: var(--ink, #15171a);
   box-shadow: 0 18px 48px rgba(15, 18, 24, .22);
 }

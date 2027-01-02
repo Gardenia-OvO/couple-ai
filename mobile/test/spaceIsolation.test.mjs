@@ -25,6 +25,9 @@ const loader = registerHooks({
 const { default: App } = await import("../src/App.vue");
 const { default: MemoryView } = await import("../src/MemoryView.vue");
 const { default: ScheduleView } = await import("../src/ScheduleView.vue");
+const { default: PrivateDiningCheck } = await import("../src/PrivateDiningCheck.vue");
+const { default: DashboardView } = await import("../src/DashboardView.vue");
+const { default: JoinSpace } = await import("../src/JoinSpace.vue");
 const { LocalNotifications } = await import("@capacitor/local-notifications");
 loader.deregister();
 
@@ -161,6 +164,33 @@ test("确认失效时移除过期卡片并刷新其他提议", async t => {
   assert.equal(state.error, "原记忆已变化");
 });
 
+test("邀请码表单拦截重复请求，已有空间的账号不会提交", async t => {
+  const pending = Promise.withResolvers();
+  const join = t.mock.method(api, "joinSpace", () => pending.promise);
+  const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {} });
+  const joined = [];
+  function form(hasSpace) {
+    const app = renderer.createApp({ ...JoinSpace, render: () => null }, {
+      hasSpace, onJoinedSpace: row => joined.push(row.id),
+    });
+    t.after(() => app.unmount());
+    const state = app.mount({}).$.setupState;
+    state.inviteCode = " TEST1234 ";
+    return state;
+  }
+  await form(true).joinWithCode();
+  assert.equal(join.mock.callCount(), 0);
+  const fresh = form(false);
+  const first = fresh.joinWithCode();
+  await fresh.joinWithCode();
+  assert.equal(join.mock.callCount(), 1);
+  assert.deepEqual(join.mock.calls[0].arguments, ["TEST1234"]);
+  pending.resolve({ id: 7 });
+  await first;
+  assert.deepEqual(joined, [7]);
+  assert.equal(fresh.inviteCode, "");
+});
+
 test("重复添加共同记忆沿用原记录者，列表只显示一次", async t => {
   const original = { id: 11, created_by: 2, content: "喜欢喝茶" };
   t.mock.method(api, "memories", async () => [{ id: 12 }, original]);
@@ -171,7 +201,13 @@ test("重复添加共同记忆沿用原记录者，列表只显示一次", async
   t.after(() => app.unmount());
   await setImmediate();
   state.content = original.content;
+  await state.toggleEditor();
+  await state.toggleEditor();
+  assert.equal(state.content, original.content);
+  await state.toggleEditor();
   await state.add();
+  assert.equal(state.composing, false);
+  assert.equal(state.content, "");
   assert.deepEqual(state.rows, [{ id: 12 }, original]);
 });
 
@@ -393,6 +429,102 @@ function mountSchedule(t, entry) {
   t.after(() => app.unmount());
   return app.mount({}).$.setupState;
 }
+
+test("私人时段进入邀请只预填时间和核对时长，切换空间清空", async t => {
+  const { state } = await mount(t);
+  const save = t.mock.method(api, "saveActivity", async () => {});
+  state.page = "schedule";
+  state.prepareDinner({ start: "2027-05-03T19:00", minutes: 90, conflicts: [{ title: "个人安排" }] });
+  await setImmediate();
+  assert.equal(state.page, "together");
+  assert.deepEqual(state.dinner, { start: "2027-05-03T19:00", minutes: 90 });
+  assert.equal(save.mock.callCount(), 0);
+  state.space = null;
+  await setImmediate();
+  assert.equal(state.dinner, null);
+});
+
+test("约饭邀请和改约只提交双方可见的活动字段", async t => {
+  globalThis.window = new EventTarget();
+  globalThis.document = new EventTarget();
+  const start = "2099-01-01T23:30";
+  const place = "测试餐厅";
+  const rows = [];
+  t.mock.method(api, "activities", async () => rows);
+  t.mock.method(api, "scheduleList", async () => [{ title: "个人安排" }]);
+  const save = t.mock.method(api, "saveActivity", async (_space, _id, payload) => {
+    const row = { id: "one", revision: 1, inviter_id: 1, guest_id: 2, status: "pending", ...payload };
+    rows.push(row);
+    return row;
+  });
+  const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {} });
+  const app = renderer.createApp({ ...DashboardView, render: () => null }, {
+    page: "together", clock: Date.now(), me: { id: 1 }, space: { id: 7 },
+    members: [{ user_id: 1 }, { user_id: 2 }], dinner: { start, minutes: 90 },
+  });
+  t.after(() => app.unmount());
+  const state = app.mount({}).$.setupState;
+  await setImmediate();
+  assert.equal(state.screen, "form");
+  assert.equal(state.checkMinutes, 90);
+  assert.equal(save.mock.callCount(), 0);
+  state.place = place;
+  state.submit();
+  await setImmediate();
+  const proposal = { proposed_at: new Date(start).toISOString(), place };
+  assert.deepEqual(save.mock.calls[0].arguments, [7, null, { ...proposal, scene: "dining", inviter_style: "cap" }]);
+  state.compose("dining", state.active);
+  state.checkMinutes = 120;
+  state.time = "2099-01-02T18:00";
+  state.submit();
+  assert.deepEqual(save.mock.calls[1].arguments, [7, "one", {
+    revision: 1, action: "revise", proposal: { proposed_at: new Date(state.time).toISOString(), place },
+  }]);
+});
+
+test("约饭核对忽略迟到响应，隐藏清空详情，失败不会显示空闲", async t => {
+  globalThis.window = new EventTarget();
+  globalThis.document = new EventTarget();
+  const pending = Promise.withResolvers();
+  const check = t.mock.method(api, "checkDining", async () => ({ conflicts: [{ title: "新时段" }] }));
+  check.mock.mockImplementationOnce(() => pending.promise);
+  const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {} });
+  const app = renderer.createApp({ ...PrivateDiningCheck, render: () => null },
+    { start: "2027-01-01T19:00", minutes: 60 });
+  t.after(() => app.unmount());
+  const state = app.mount({}).$.setupState;
+  assert.equal(state.state, "loading");
+  await state.check();
+  assert.equal(check.mock.calls[0].arguments[1].aborted, true);
+  pending.resolve({ conflicts: [] });
+  await setImmediate();
+  assert.deepEqual(state.matches, [{ title: "新时段" }]);
+  state.expanded = true;
+  document.hidden = true;
+  document.dispatchEvent(new Event("visibilitychange"));
+  assert.deepEqual(state.matches, []);
+  assert.equal(state.expanded, false);
+  check.mock.mockImplementationOnce(async () => { throw Error("断网"); });
+  document.hidden = false;
+  document.dispatchEvent(new Event("visibilitychange"));
+  await setImmediate();
+  assert.equal(state.state, "failed");
+  await state.check();
+  assert.equal(state.state, "done");
+});
+
+test("手填和助理入口切换保留输入，清掉上种输入方式的提示", async t => {
+  const state = mountSchedule(t, { mode: "draft", assistant: true });
+  assert.equal(state.byAssistant, true);
+  state.instruction = "每周日游泳";
+  state.error = "还需要时间";
+  state.switchInput(false);
+  assert.equal(state.error, "");
+  state.form.title = "游泳";
+  state.switchInput(true);
+  assert.equal(state.instruction, "每周日游泳");
+  assert.equal(state.form.title, "游泳");
+});
 
 test("助理识别只展示草稿，确认中重复点击不会重复写入", async t => {
   const ticket = { draft_id: "d", change: { event: { title: "夜读", start: "2027-01-04T23:30" } } };

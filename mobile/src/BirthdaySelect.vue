@@ -170,7 +170,7 @@ onBeforeUnmount(() => {
   font-size: 16px;
   text-align: left;
 }
-.bd-trigger.is-empty { color: #b8bec7; }
+.bd-trigger.is-empty { color: var(--muted); }
 .bd-trigger:disabled { color: #c3c8d0; border-bottom-style: dashed; }
 .bd-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bd-caret { flex: none; font-size: 12px; color: var(--muted); }
@@ -199,6 +199,6 @@ onBeforeUnmount(() => {
   font-size: 14px;
   text-align: left;
 }
-.bd-item:hover { background: #f1f3f6; }
-.bd-item[aria-selected="true"] { color: var(--accent-a); font-weight: 600; }
+.bd-item:hover { background: #e5f1ea; }
+.bd-item[aria-selected="true"] { background: var(--gradient); color: white; font-weight: 600; }
 </style>
